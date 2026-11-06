@@ -302,7 +302,7 @@ Plugin manifests have two blocks beyond the standard fields ([example](src/plugi
 Comment density in this repo is intentionally low. **When you write or edit any `*.ts`, apply the `prune-comments` skill's rubric at write-time** — the default for a comment is to NOT write it. A comment earns its place only if a competent reader (or a future Claude session) reading only the code would be surprised or make a wrong change without it. Concretely:
 
 - **Do NOT write**: comments that restate what the code does (`// loop over items`, `// return result`), narrate steps (`// Step 1 …`, `// now build the map`), label the obvious (banners, `// STATE`), or echo a descriptive identifier/type. Obvious JSDoc (`@param name The name`) too.
-- **DO write** (the load-bearing kind): a non-obvious **why** (design decision, ordering constraint, workaround), a gotcha/invariant the code can't reveal, a goja-runtime trap / build-pipeline constraint / encoding math / seanime-internal behavior, and `SPIKE:` / `ponytail:` markers.
+- **DO write** (the load-bearing kind): a non-obvious **why** (design decision, ordering constraint, workaround), a gotcha/invariant the code can't reveal, a goja-runtime trap / build-pipeline constraint / encoding math / seanime-internal behavior, and `SPIKE:` markers. Never prefix a comment with `ponytail:` (or any agent/mode tag).
 - Litmus test before writing any comment: *would someone reading only the code get this wrong without it?* If no → skip it.
 
 Full rubric + the `modules/*.ts` no-`export`-substring rule live in the `prune-comments` skill (run `/prune-comments` for a repo-wide cleanup pass).

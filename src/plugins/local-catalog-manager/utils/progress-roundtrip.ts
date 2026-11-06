@@ -1,6 +1,3 @@
-// Pull → LWW merge → apply remote-newer → push-if-changed. Shared by the
-// tray's reload/sync flows and the onGetMangaCollection silent-sync hook.
-
 import { encodeMediaId } from "../../../_utils/custom-source-id";
 import type { GistClient } from "../../../_utils/gist/client";
 import {
@@ -72,7 +69,6 @@ export async function syncProgressRoundTrip(deps: {
   };
 }
 
-/** Build a localId → mediaId map from merged progress keys + cached extId. */
 export function buildEncodedMediaIdLookup(
   merged: LocalProgress,
   extId: number,

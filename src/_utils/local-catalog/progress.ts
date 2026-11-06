@@ -1,8 +1,5 @@
-// Shared progress-sync helpers for the local-catalog-manager plugin. The
-// LocalProgress doc has symmetric `manga`/`anime` maps keyed by stringified
-// localId; entries are native Manga_/Anime_EntryListData plus a per-entry
-// `updatedAt` (epoch ms) driving last-write-wins. `score` carries the AniList
-// RAW (POINT_100) value. See types/local-catalog.d.ts.
+// Entries are Manga_/Anime_EntryListData plus an epoch-ms `updatedAt` for
+// last-write-wins; `score` is the AniList RAW (POINT_100) value.
 
 export const EMPTY_DOC: LocalProgress = {
   version: 1,
@@ -15,9 +12,8 @@ function emptyDoc(): LocalProgress {
   return { version: 1, updatedAt: 0, manga: {}, anime: {} };
 }
 
-// Each stored entry is SPREAD so every field survives — forward-compatible with
-// new Manga_/Anime_EntryListData fields. Only `updatedAt` is guaranteed numeric,
-// the one invariant the LWW merge relies on.
+// Spread so future EntryListData fields survive; only `updatedAt` is forced
+// numeric, the one field the LWW merge needs.
 function parseEntries<T extends { updatedAt: number }>(
   src: unknown,
   log: Console,
@@ -33,15 +29,10 @@ function parseEntries<T extends { updatedAt: number }>(
     if (typeof v.updatedAt !== "number") {
       log.warn(`${label} entry ${k} missing updatedAt, treating as 0`);
     }
-    // Migrate the legacy V2-B field name: progress entries stored the score
-    // under `scoreRaw` before the native-AL-schema migration renamed it to
-    // `score` (Manga_/Anime_EntryListData). Drop the stale key so it stops
-    // round-tripping into the gist / $storage on every save. `score` wins if
-    // both are present (it's the canonical post-migration value).
+    // Legacy entries stored the score as `scoreRaw`: fold it into `score`
+    // (which wins) and drop the key. 0 is AniList's "un-rated", so a legacy
+    // `scoreRaw: 0` must not become a phantom rating.
     const { scoreRaw, ...rest } = v;
-    // `scoreRaw > 0` guard: AniList uses 0 to mean "un-rated" and omits score
-    // from listData. Migrating a legacy `scoreRaw: 0` to `score: 0` would
-    // resurrect a phantom rating that then leaks into the gist on the next push.
     if (scoreRaw != null && Number(scoreRaw) > 0 && rest.score == null) {
       rest.score = scoreRaw;
     }
@@ -77,12 +68,9 @@ export function parseProgress(
   };
 }
 
-// Serialize one namespace with a CANONICAL key order: entries by numeric
-// localId, fields alphabetical. Without this, $storage's Go-backed map
-// iteration order is non-deterministic — every push surfaced a different byte
-// sequence even when no values changed, and GitHub creates a new gist revision
-// on every PATCH whose body differs (even just key ordering). Stable output
-// makes redundant pushes byte-equal to the existing content → GitHub no-ops.
+// Canonical key order: $storage's Go map order is random, and GitHub makes a
+// new gist revision for any body change, key order included. Stable bytes let
+// redundant pushes no-op.
 function serializeEntries(
   map: Record<string, Record<string, unknown>>,
 ): Record<string, Record<string, unknown>> {
@@ -93,12 +81,8 @@ function serializeEntries(
     const sorted: Record<string, unknown> = {};
     for (const k of Object.keys(e).sort()) {
       const val = e[k];
-      // Drop fields that don't carry a meaningful value, mirroring
-      // serializeCatalog's canonicalizeKeys:
-      //   - null/undefined: $storage round-trips blank fields to JSON null and
-      //     JSON.stringify keeps null, so they'd leak into the gist verbatim.
-      //   - score === 0: AniList treats 0 as un-rated and omits it; emitting it
-      //     wrote phantom `"score": 0` onto entries untouched by a chapter mark.
+      // null: $storage round-trips blanks to null, which JSON.stringify keeps.
+      // score 0: AniList's "un-rated"; emitting it adds phantom ratings.
       if (val === null || val === undefined) continue;
       if (k === "score" && Number(val) === 0) continue;
       sorted[k] = val;
@@ -119,16 +103,11 @@ export function serializeProgress(doc: LocalProgress): string {
       (doc.anime ?? {}) as unknown as Record<string, Record<string, unknown>>,
     ),
   };
-  // Indented for readability in the GitHub gist UI. The canonical key order
-  // above keeps this deterministic, so byte-equal pushes still no-op on GitHub.
   return JSON.stringify(stable, null, 2);
 }
 
-// Per-entry last-write-wins by updatedAt. When two sides write within the same
-// millisecond (rare but possible when both devices auto-poll and a user marks
-// chapters simultaneously), break the tie by HIGHER progress — chapter reads
-// are monotonic, so the side that's further along is the side that wouldn't want
-// its read reversed. Final fallback (still tied) is local.
+// Last-write-wins by updatedAt; a same-ms tie goes to the higher progress
+// (reads are monotonic), then to local.
 function mergeEntries<T extends { updatedAt?: number; progress?: number }>(
   local: Record<string, T>,
   remote: Record<string, T>,
@@ -138,8 +117,7 @@ function mergeEntries<T extends { updatedAt?: number; progress?: number }>(
   for (const id of ids) {
     const l = local[id];
     const r = remote[id];
-    // Shallow-spread on assign: prevents callers from mutating the input docs
-    // by writing into out[id].field.
+    // Copies, so callers writing into the result can't mutate the inputs.
     if (!l) {
       out[id] = { ...(r as T) };
       continue;
@@ -161,8 +139,7 @@ function mergeEntries<T extends { updatedAt?: number; progress?: number }>(
   return out;
 }
 
-// Top-level updatedAt is set to Date.now() by the caller (kept out of this pure
-// function to keep tests deterministic without injecting a clock).
+// The caller passes Date.now() so tests stay deterministic.
 export function mergeProgress(
   local: LocalProgress,
   remote: LocalProgress,
@@ -176,18 +153,10 @@ export function mergeProgress(
   };
 }
 
-// Content equality for the `manga` map only — ignores the top-level `updatedAt`
-// which `mergeProgress` always overwrites with `now`. Used to decide whether a
-// sync needs to push a new revision to the gist: if local already has exactly
-// what remote has, a push would only bump the wrapper timestamp and create a
-// noise revision (the symptom: every collection refetch produced a second gist
-// revision identical to the prior one). Anime namespace is excluded — extend
-// with an anime variant when anime sync is implemented.
-//
-// Coerces with String() / Number() because one side may come from JSON.parse
-// (plain JS) and the other from $storage (potentially goja-wrapped), and
-// goja-wrapped primitives aren't === to JS primitives even when both hold the
-// same value — see CLAUDE.md "Goja value comparison".
+// Skips the top-level updatedAt (mergeProgress always bumps it) so an
+// unchanged sync doesn't push a noise gist revision. Manga only: there is no
+// anime sync yet. String()/Number(): one side may be goja-wrapped ($storage),
+// and wrapped primitives aren't === to JS ones.
 export function progressMangaEquals(
   a: Record<string, MangaProgressEntry>,
   b: Record<string, MangaProgressEntry>,
@@ -212,8 +181,6 @@ export function progressMangaEquals(
   return true;
 }
 
-// Counts of ids unique to each side + conflicts. "Conflicts" only flags same-id
-// entries with disagreeing status/progress/score — identical fields are equivalent.
 export function diffProgress(
   local: LocalProgress,
   remote: LocalProgress,

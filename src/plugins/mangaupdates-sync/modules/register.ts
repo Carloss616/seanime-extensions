@@ -20,8 +20,6 @@ import type { MULink, MUResult } from "../utils/types";
 import type { sharedLib } from "./shared-lib";
 
 export const register = (ctx: $ui.Context) => {
-  // $shared.use re-evals the factory in this runtime, so MUClient is a
-  // runtime-local copy of the class defined in code.ts init().
   const { MUClient, createLogger } =
     $shared.use<ReturnType<typeof sharedLib>>(SHARED_LIB_NAME);
   const log = createLogger();
@@ -32,17 +30,11 @@ export const register = (ctx: $ui.Context) => {
   const searchInputRef = ctx.fieldRef<string>("");
   const searchResults = ctx.state<MUResult[]>([]);
   const isSearching = ctx.state(false);
-  // Local filter over the linked list — narrows what's already linked, never
-  // hits the network (distinct from the MU API search).
   const linkedFilter = ctx.state("");
   const fLinkedFilter = ctx.fieldRef<string>("");
-  // $storage is NOT reactive: tray.render only re-runs when a ctx.state read
-  // inside it changes. Bump this after every link/unlink so the linked list
-  // re-reads the mu_link_* keys.
+  // $storage isn't reactive; bump after every link/unlink to re-render.
   const linkedRefresh = ctx.state(0);
   const bumpLinked = () => linkedRefresh.set(linkedRefresh.get() + 1);
-  // When set, the tray renders link + search for that manga instead of the
-  // full LINKED list.
   const detailId = ctx.state<number | null>(null);
 
   const getMedia = (id: number): $app.AL_BaseManga | undefined => {
@@ -67,17 +59,13 @@ export const register = (ctx: $ui.Context) => {
         media.title.romaji)) ||
     `#${id}`;
 
-  // currentMediaId is tracked via onNavigate (below) — the icon injector reads
-  // this instead of parsing data-media off the DOM.
-
   const btn = ctx.action.newMangaPageButton({
     label: "🔓",
     intent: "gray-subtle",
     tooltipText: "Link to MangaUpdates",
   });
 
-  // Hides the button for mangaupdates custom-source entries (sync uses the
-  // embedded id, no linking needed).
+  // mangaupdates custom-source entries sync by their embedded id; no link.
   ctx.effect(() => {
     const id = currentMediaId.get();
     if (!id) {
@@ -110,12 +98,8 @@ export const register = (ctx: $ui.Context) => {
     tray.updateBadge({ number: 0 });
   }, [currentMediaId]);
 
-  // MU icon injected next to the AniList icon on the manga entry page.
-  // `identifyChildren` auto-assigns child ids for re-acquiring live handles via
-  // ctx.dom.asElement(id). Idempotency: each injected icon carries
-  // data-mu-sync-key="mu" — if one already sits in the right slot we only refresh
-  // its href; if it got nested inside another icon's tooltip (custom-source
-  // entries) it's removed and re-inserted as a sibling wrapper div.
+  // On custom-source entries the icon can end up nested inside another icon's
+  // tooltip; it's then removed and re-inserted as a sibling.
   const MU_ICON_KEY = "mu";
   let muIconInjecting = false;
 
@@ -164,7 +148,7 @@ export const register = (ctx: $ui.Context) => {
           (await containerEl.query(`[data-mu-sync-key="${MU_ICON_KEY}"]`)) ??
           [];
 
-        // Live DOM is the source of truth — LoadDoc can miss plugin-injected nodes.
+        // LoadDoc can miss plugin-injected nodes, so trust the live query.
         let keeperId: string | undefined;
         for (const marker of liveMarkers) {
           const anchorId = String(marker.id ?? "");
@@ -223,9 +207,7 @@ export const register = (ctx: $ui.Context) => {
     removeMULink(id);
     ctx.toast.info("Link cleared");
     bumpLinked();
-    // If we unlinked the entry we're viewing: re-setting currentMediaId re-runs
-    // the effect (button label), refetchEntryPage re-runs the icon observer so
-    // the MU icon vanishes without a navigate-away-and-back.
+    // Refresh the button and drop the MU icon without navigating away.
     if (id === currentMediaId.get()) {
       searchResults.set([]);
       currentMediaId.set(id);
@@ -235,8 +217,7 @@ export const register = (ctx: $ui.Context) => {
 
   const mu = new MUClient((url, init) => ctx.fetch(url, init));
 
-  // Mirrors current AniList listData to the linked MU series at link-time;
-  // subsequent AL edits are handled by the post-update hook.
+  // Link time only; later AniList edits go through the post-update hook.
   async function syncStatsToMU(mediaId: number): Promise<boolean> {
     const link = getMULink(mediaId);
     if (!link?.id) return false;
@@ -303,7 +284,6 @@ export const register = (ctx: $ui.Context) => {
     detailId.set(null);
   });
 
-  // Auto-runs MU search only when the entry isn't linked yet.
   async function openEntryDetail(id: number) {
     detailId.set(id);
     const media = getMedia(id);
@@ -323,9 +303,8 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Seeds currentMediaId from event.media since onNavigate may not have fired
-  // for the route (e.g. opening the page directly). tray.open() only works if
-  // the user has pinned the tray.
+  // onNavigate may not have fired yet (page opened directly). tray.open()
+  // throws unless the user pinned the tray.
   btn.onClick(async (event) => {
     const media = event.media;
     if (!media?.id) return;
@@ -353,8 +332,7 @@ export const register = (ctx: $ui.Context) => {
       status: statusToPill(alMedia?.status),
       openExternal: { href: link.url, tooltip: "View on MangaUpdates" },
       openInPlace: {
-        // The $storage key IS the seanime mediaId — navigate directly,
-        // no extId decode needed.
+        // The link key is already the seanime mediaId; no extId decode.
         onClick: ctx.eventHandler(`mu-open-${mediaId}`, () => {
           ctx.screen.navigateTo("/manga/entry", { id: String(mediaId) });
           tray.close();
@@ -559,8 +537,7 @@ export const register = (ctx: $ui.Context) => {
                     searchResults.set([]);
                     bumpLinked();
                     currentMediaId.set(id);
-                    // Re-run the icon observer so the MU icon appears next to
-                    // the AL one without a navigate-away-and-back.
+                    // Shows the MU icon without navigating away.
                     refetchEntryPage();
                     tray.close();
                     syncStatsToMU(id)
@@ -715,8 +692,6 @@ export const register = (ctx: $ui.Context) => {
     return tray.stack(joinDividers(tray, blocks), { gap: 3 });
   }
 
-  // On a linkable manga entry page, jump straight to that entry's detail;
-  // anywhere else, show the full linked list.
   tray.onOpen(() => {
     void (async () => {
       const id = currentMediaId.get();

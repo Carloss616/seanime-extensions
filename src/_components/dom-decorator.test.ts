@@ -32,7 +32,6 @@ describe("decideDecoration", () => {
 });
 
 describe("decorate — queued re-run targets the latest element", () => {
-  // A fake DOM element with no existing markers (query → []).
   const fakeEl = (id: string) => ({
     id,
     attributes: {} as Record<string, string>,
@@ -53,9 +52,6 @@ describe("decorate — queued re-run targets the latest element", () => {
     },
   };
 
-  // Regression: while a decorate for lockKey "k" is in flight, a second call
-  // for the SAME key but a NEW element (virtualized remount) must re-run
-  // against that new element, not the first (now-detached) one.
   test("re-run uses the newest (el, opts), not the first caller's", async () => {
     const dec = createDomDecorator(ctx as unknown as $ui.Context);
     const elA = fakeEl("A");

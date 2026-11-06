@@ -1,12 +1,7 @@
-// The notch action box that sits under a `tray.alert` (which can't host child
-// buttons of its own): a bordered box with an upward triangle pointing back at
-// the alert above it, so every "alert + actions" pair reads identically.
-// PURE over `tray` so the build can inline it into serialized goja callbacks.
+// tray.alert can't host buttons, so its actions go in this box below it.
 export function alertActions(tray: $ui.Tray, rows: unknown[]): unknown {
   return tray.div(
     [
-      // Upward triangle over the box's top border, so the box reads as
-      // belonging to the alert above it.
       tray.div([], {
         style: {
           position: "absolute",

@@ -91,8 +91,7 @@ describe("searchAndPaginate", () => {
   });
 });
 
-// Build a client with injected deps. `now` is a mutable box so tests can
-// advance the clock.
+// `nowBox` is mutable so tests can advance the clock.
 function makeClient(opts: {
   prefs?: Record<string, string>;
   responder?: (url: string) => { ok: boolean; body: unknown };

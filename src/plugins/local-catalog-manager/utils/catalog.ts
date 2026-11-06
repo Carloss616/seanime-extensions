@@ -1,6 +1,4 @@
-// Write-side catalog ops (manager-only). The wire shape + reader-side
-// parse/serialize live in src/_utils/local-catalog/catalog.ts, used by both
-// this plugin and the local-catalog source.
+// Write side only; the shared reader is src/_utils/local-catalog/catalog.ts.
 
 export function nextId(entries: MangaCatalogEntry[]): number {
   let max = 0;

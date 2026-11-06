@@ -1,9 +1,3 @@
-// Shared typography tokens for tray UIs — one scale for the small dim text that
-// recurs across every plugin:
-//   LABEL_STYLE   — uppercase, tracked section headers & stat labels
-//   CAPTION_STYLE — plain dim sub-labels & captions
-// Plain style objects so they inline into serialized goja callbacks.
-
 export const LABEL_STYLE: Record<string, string> = {
   fontSize: "0.7rem",
   fontWeight: "700",

@@ -20,7 +20,6 @@ export const FORMAT_OPTS: SelectOption[] = [
   { label: "One-shot", value: "ONE_SHOT" },
 ];
 
-// userPreferred variant keys — round-trip through fPreferred unchanged.
 export const PREFERRED_OPTS: SelectOption[] = [
   { label: "English", value: "english" },
   { label: "Romaji", value: "romaji" },

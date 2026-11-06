@@ -7,7 +7,6 @@
  *
  * Uses Chrome headless with --default-background-color=00000000 because this Mac
  * has no cairo/rsvg and qlmanage fills the transparency white.
- * (see memory: reference_svg_to_png_transparent)
  */
 import { resolve } from "node:path";
 

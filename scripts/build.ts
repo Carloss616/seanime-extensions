@@ -10,7 +10,7 @@ const VALID_TYPES = new Set([
   "plugin",
 ]);
 
-// Fields projected into marketplace.json — mirrors what seanime's marketplace reads.
+// What seanime's marketplace reads.
 const MARKETPLACE_FIELDS = [
   "id",
   "name",
@@ -37,8 +37,7 @@ const discovery = () => {
   return Array.from(glob.scanSync());
 };
 
-// payloadURI is the sibling `code.js` of the manifest. Keeping it derived (not
-// hand-written) means the two URLs can never drift.
+// Validated against this, so payloadURI can't drift from manifestURI.
 const derivePayloadURI = (manifestURI: string) =>
   manifestURI.replace(/manifest\.json$/, "code.js");
 
@@ -77,20 +76,13 @@ const buildEntry = async (
 ) => {
   const entryDir = path.dirname(entryPath);
 
-  // Inject the manifest id + name + icon as bundle-time literals. Both Bun.build
-  // passes below replace the bare globals `__MANIFEST_ID__` / `__MANIFEST_NAME__`
-  // / `__MANIFEST_ICON__` (declared type-only in types/augment.d.ts) with these
-  // strings, so `getManifestId()` and the shared tray header resolve to the
-  // owning extension's values without any per-call path or per-plugin macro file.
+  // The globals declared type-only in types/augment.d.ts.
   const define = {
     __MANIFEST_ID__: JSON.stringify(manifestId),
     __MANIFEST_NAME__: JSON.stringify(manifestName),
     __MANIFEST_ICON__: JSON.stringify(manifestIcon),
   };
 
-  // 1. Bundle every isolated module (modules/*.ts) standalone. Each bundle
-  //    resolves its `../utils/*` imports and inlines those decls, so the module
-  //    becomes self-contained.
   const glob = new Bun.Glob(`./${ISOLATED_FOLDER}/*.ts`);
   const scannedFiles = Array.from(glob.scanSync({ cwd: entryDir }));
   const isolatedContents: Record<string, string> = {};
@@ -103,9 +95,8 @@ const buildEntry = async (
         target: "browser",
         format: "esm",
         define,
-        // Inline `.svg` imports as raw text (a string literal) rather than
-        // emitting an asset + returning its path. Keeps icon markup in a
-        // file while still surviving goja's per-callback `.toString()`.
+        // As string literals, so the markup survives goja's per-callback
+        // .toString() instead of becoming an asset path.
         loader: { ".svg": "text", ".html": "text" },
       });
       const output = await result.outputs[0]?.text();
@@ -114,10 +105,6 @@ const buildEntry = async (
     }),
   );
 
-  // 2. Bundle the entry (code.ts), intercepting imports of modules/*. Each
-  //    imported module is re-emitted as a SELF-CONTAINED function (see the
-  //    wrapper comment below) so its deps survive goja's `.toString()` +
-  //    re-eval in isolated runtimes.
   const isolatedPattern = path.join(entryDir, ISOLATED_FOLDER, ".*");
 
   const result = await Bun.build({
@@ -137,6 +124,8 @@ const buildEntry = async (
                 path.relative(entryDir, args.path),
               );
 
+              // Any other "export" substring in a module (string, comment,
+              // identifier) adds a part and fails the count check below.
               const contentParts = isolatedContents[relative]?.split("export");
               const content = contentParts?.[0]?.trim();
               if (!content) throw new Error(`No content found for ${relative}`);
@@ -152,20 +141,12 @@ const buildEntry = async (
               if (!moduleName || exportNames.length !== 1)
                 throw new Error(`Unexpected number of exports for ${relative}`);
 
-              // Wrap as a self-contained function, NOT an IIFE-closure.
-              //
-              // seanime runs each hook/UI callback in an isolated goja runtime:
-              // it serializes the registered function via `.toString()` and
-              // re-evals it there. A function's closure does NOT cross that
-              // boundary — the docs are explicit that callbacks "cannot read
-              // global variables" (module/init scope reads as `undefined`).
-              //
-              // So an IIFE wrapper `(() => { class Helper{}; return fn })()`
-              // is WRONG: `fn.toString()` excludes Helper (it lives in the
-              // IIFE closure), giving `ReferenceError: Helper is not defined`
-              // at runtime. Instead we declare everything INSIDE the registered
-              // function's own body and forward args to the bundled inner fn,
-              // so `.toString()` carries the full self-contained source.
+              // A self-contained function, NOT an IIFE closure: seanime
+              // serializes each callback via .toString() and re-evals it in an
+              // isolated runtime, so a closure doesn't cross over. With
+              // `(() => { class Helper{}; return fn })()`, fn.toString() omits
+              // Helper → `ReferenceError: Helper is not defined`. Declaring
+              // everything inside the registered function's body carries it.
               const formatted = `export const ${moduleName} = (...args) => {${content}\nreturn ${moduleName}(...args);};`;
               return { contents: formatted, loader: "js" };
             },

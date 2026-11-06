@@ -7,19 +7,15 @@ import {
 import { K_SOURCES } from "./constants";
 import type { TimestampMeta } from "./types";
 
-// Per custom-source manga entry: the stable cross-instance identity
-// (manifestId + localId) plus the instance-specific runtime extId. Native
-// AniList entries get no ref (their mediaId is already stable).
+// Native AniList entries get no ref: their mediaId is already stable.
 export interface CustomSourceRef extends TimestampMeta {
-  manifestId: string; // stable across instances (e.g. "mangaupdates")
-  localId: number; // stable across instances (id the custom-source assigned)
-  extId: number; // instance-specific runtime extension identifier (1..1023)
+  manifestId: string; // stable across instances
+  localId: number; // stable across instances
+  extId: number; // per instance, 1..1023
 }
 
 export type SourceMap = Record<string, CustomSourceRef>;
 
-// Build a ref from a scan entry's mediaId + siteUrl. undefined for a native
-// AniList entry or a custom-source entry whose siteUrl can't be parsed.
 export function buildSourceRef(
   mediaId: number,
   siteUrl: string | undefined,
@@ -36,11 +32,8 @@ export function buildSourceRef(
   };
 }
 
-// Insert/update a ref, bumping updatedAt only when the record is new or was
-// tombstoned — for a given mediaId key, localId/extId/manifestId are all fixed
-// (localId/extId decode from the key), so a live prior record is always current.
-// A no-op after the first record ("only edit what changes"). Never mutates the
-// input map.
+// localId/extId decode from the key, so a live prior ref is always current and
+// only a new or tombstoned one is rewritten (no updatedAt churn).
 export function upsertSourceRef(
   map: SourceMap,
   mediaId: number,

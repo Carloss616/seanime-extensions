@@ -1,5 +1,3 @@
-// GitHub OAuth Device Flow client — obtains a `gist`-scoped token GistClient
-// then uses. See
 // https://docs.github.com/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow
 
 export function formatDeviceCode(
@@ -15,8 +13,7 @@ export type PollResult =
   | { type: "slow_down"; interval: number }
   | { type: "error"; message: string };
 
-// Terminal outcome of the whole poll loop (pending/slow_down are handled inside
-// the loop and never surface).
+// pending / slow_down are handled inside the poll loop and never surface.
 export type ConnectResult =
   | { type: "token"; token: string }
   | { type: "error"; message: string }
@@ -37,8 +34,7 @@ export function formatTokenResponse(
 }
 
 export class DeviceFlowClient {
-  // `declare` fields keep the transpiled output free of `__publicField` so the
-  // class survives goja's per-callback `.toString()` re-eval (like GistClient).
+  // `declare`: no `__publicField` emit, which a re-evaled callback can't see.
   private declare baseUrl: string;
   private declare clientId: string;
   private declare fetchFn: typeof fetch;
@@ -50,7 +46,7 @@ export class DeviceFlowClient {
   }
 
   private headers(): Record<string, string> {
-    // Accept JSON so GitHub returns JSON, not the default form-encoded body.
+    // GitHub's default response body is form-encoded.
     return { Accept: "application/json", "Content-Type": "application/json" };
   }
 
@@ -78,9 +74,8 @@ export class DeviceFlowClient {
     return formatTokenResponse(res.json<$gh.Login.OAuthTokenResponse>());
   }
 
-  /** Poll until the user authorizes (token), GitHub rejects (error), or
-   *  `expires_in` elapses (timeout). `sleep` is injected — goja's `$sleep`
-   *  blocks and there is no setTimeout — so the loop is testable with a no-op. */
+  /** `sleep` is injected (goja's $sleep blocks; there's no setTimeout) so
+   *  tests can pass a no-op. */
   async pollUntilToken(
     start: $gh.Login.DeviceCode,
     deps: { sleep: (ms: number) => void },

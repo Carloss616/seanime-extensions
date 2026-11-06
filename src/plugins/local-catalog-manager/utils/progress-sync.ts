@@ -1,9 +1,3 @@
-// Plugin-only sync ops for V2-B progress sync. The pure pieces
-// (parseProgress/serializeProgress/mergeProgress) live in
-// src/_utils/local-catalog/progress.ts and the mediaId codec in
-// src/_utils/custom-source-id.ts; this module wires them to the
-// GistClient and to the live library.
-
 import {
   decodeExtId,
   isCustomSourceId,
@@ -49,7 +43,7 @@ export function applyRemote(
     deps.updateEntry(
       mediaId,
       entry.status,
-      // updateEntry's 3rd param is the $anilist API name "scoreRaw"; we feed entry.score (raw POINT_100).
+      // updateEntry's scoreRaw takes the raw POINT_100 score we store.
       entry.score,
       entry.progress,
       undefined,
@@ -60,14 +54,8 @@ export function applyRemote(
   return { applied, skipped };
 }
 
-// localId → mediaId for entries the user has in their seanime list that
-// belong to our custom-source.
-//
-// Two filtering strategies — when `extId` is provided we decode the mediaId
-// and match its embedded extension identifier directly (robust to missing
-// siteUrl, which seanime omits on some collection responses). Without
-// extId we fall back to the siteUrl-prefix check used before — works in
-// most cases but leaves entries out when seanime ships a bare media object.
+// Prefer `extId`: seanime omits siteUrl on some collection responses, so the
+// siteUrl-prefix fallback misses those entries.
 export function buildMediaIdLookup(
   collection: $app.Manga_Collection,
   prefix: string,
@@ -82,9 +70,6 @@ export function buildMediaIdLookup(
       const mediaId = e.media?.id;
       if (typeof mediaId !== "number") continue;
       if (opts.extId != null) {
-        // Decode-and-match: works even when siteUrl is missing. Cheap early
-        // skip for AniList-range ids (a non-custom-source id never matches a
-        // valid extId 1-1023).
         if (!isCustomSourceId(mediaId)) continue;
         if (decodeExtId(mediaId) !== opts.extId) continue;
       } else {
@@ -123,8 +108,7 @@ export function pruneOrphans(
     anime: local.anime ?? {},
   };
   for (const [k, v] of Object.entries(local.manga)) {
-    // Shallow-spread so callers can mutate cleaned.manga without
-    // touching the input doc (same defensive copy as mergeProgress).
+    // Copied so callers can mutate cleaned.manga without touching the input.
     if (!orphanSet.has(k)) cleaned.manga[k] = { ...v };
   }
   return cleaned;
@@ -166,12 +150,11 @@ export async function pullProgress(
   return mergeProgress(local, remote, now);
 }
 
-// Action taken by handlePostUpdate. Surface for logging / tests.
 export type PostUpdateAction =
-  | "push" //              local cache present → write-through + push
-  | "restore" //           cache absent + remote has data → apply remote to seanime
-  | "push-new" //          cache absent + remote also absent → genuinely new entry, push
-  | "persist-local-only"; //  no Gist mode → write to $storage only
+  | "push"
+  | "restore"
+  | "push-new"
+  | "persist-local-only";
 
 export interface PostUpdateContext {
   mediaId: number;
@@ -179,24 +162,17 @@ export interface PostUpdateContext {
   payload: Partial<MangaProgressEntry>;
   now: number;
   local: LocalProgress;
-  // null when there's no Gist mode (no token / no gistId)
-  client: GistClient | null;
+  client: GistClient | null; // null = no gist mode
   gistId: string;
   filename: string;
-  // Wraps $anilist.updateEntry — caller sets/unsets skip flag around it
-  // so the recursive hook fire doesn't re-process.
+  // The caller sets a skip flag around it so the recursive hook fire is ignored.
   applyToSeanime: (entry: MangaProgressEntry) => void;
-  // Writes the local cache (e.g. $storage.set(K_PROGRESS, doc))
   persistLocal: (doc: LocalProgress, updatedAt: number) => void;
 }
 
-/**
- * The gist's progress.json is the source of truth; local $storage is a
- * write-through cache. When this hook sees an update for an entry we've
- * never touched on THIS device (cache absent), check the gist first — the
- * user may have prior progress from another device that this update would
- * clobber (e.g. clicking "Add to List" with defaults).
- */
+// The gist is the source of truth; $storage is a write-through cache. An entry
+// this device never touched is checked against the gist first: another
+// device's progress would otherwise be clobbered (e.g. "Add to List" defaults).
 export async function handlePostUpdate(
   ctx: PostUpdateContext,
 ): Promise<PostUpdateAction> {
@@ -213,16 +189,11 @@ export async function handlePostUpdate(
   } = ctx;
   const key = String(localId);
 
-  // MERGE (not replace) the payload into the previous entry. The pre-hook
-  // only captures fields that carried a meaningful value in this event — a
-  // chapter-only update has no status/score, and we want to keep what
-  // was previously known instead of erasing it. `local.manga[key]` may be
-  // undefined here (cache-absent branches below), and `{ ...undefined }`
-  // safely yields `{}`, so the merge works in all cases.
+  // Merge, not replace: the pre-hook captures only the fields this event set
+  // (a chapter-only update has no status/score).
   const merge = (prev: MangaProgressEntry | undefined): MangaProgressEntry =>
     ({ ...prev, ...payload, updatedAt: now }) as MangaProgressEntry;
 
-  // Local mode: no remote, no restoration possible. Just persist.
   if (!client) {
     local.manga[key] = merge(local.manga[key]);
     local.updatedAt = now;
@@ -230,7 +201,6 @@ export async function handlePostUpdate(
     return "persist-local-only";
   }
 
-  // Cache present → trust local edits, push.
   if (local.manga[key]) {
     local.manga[key] = merge(local.manga[key]);
     local.updatedAt = now;
@@ -239,7 +209,6 @@ export async function handlePostUpdate(
     return "push";
   }
 
-  // Cache absent → check remote before clobbering it.
   let remoteStr = "";
   try {
     remoteStr = await client.getGistFile(gistId, filename);
@@ -249,7 +218,6 @@ export async function handlePostUpdate(
   const remote = parseProgress(remoteStr, log);
   const remoteEntry = remote.manga[key];
   if (remoteEntry) {
-    // Restore from remote — this preserves the source of truth.
     const restored: MangaProgressEntry = { ...remoteEntry };
     local.manga[key] = restored;
     local.updatedAt = now;
@@ -258,7 +226,6 @@ export async function handlePostUpdate(
     return "restore";
   }
 
-  // Neither side has it → genuinely new, push it.
   local.manga[key] = merge(undefined);
   local.updatedAt = now;
   persistLocal(local, now);

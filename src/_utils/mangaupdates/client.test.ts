@@ -10,8 +10,6 @@ type Recorded = {
   body?: unknown;
 };
 
-// Concrete subclass that surfaces the protected transport for testing, plus a
-// fake fetch that records requests and replays a queue of responses.
 function makeClient(responses: FakeRes[]) {
   const calls: Recorded[] = [];
   let i = 0;
@@ -97,7 +95,6 @@ describe("MUClientBase._req", () => {
     });
     expect(out).toEqual({ done: true });
     expect(refreshed).toBe(1);
-    // Retry carried the refreshed token.
     expect((calls[1].headers as Record<string, string>).Authorization).toBe(
       "Bearer fresh",
     );

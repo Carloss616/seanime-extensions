@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-// createLogger derives its prefix from `__MANIFEST_ID__`, a bundle-time literal
-// injected by scripts/build.ts. Under `bun test` there is no bundler/define, so
-// we stand the global up ourselves before importing the module under test.
+// The build defines __MANIFEST_ID__; bun test doesn't, so set it before import.
 const MANIFEST_ID = "test-ext";
 (globalThis as unknown as { __MANIFEST_ID__: string }).__MANIFEST_ID__ =
   MANIFEST_ID;

@@ -1,7 +1,4 @@
-// Prepends the owning extension's manifest id (e.g. "[mangaupdates-sync]") to
-// every call and forwards to `console` — works in both plugin and custom-source
-// runtimes (the latter has no `$debug`). The prefix comes from `__MANIFEST_ID__`,
-// a bundle-time literal injected per extension by scripts/build.ts.
+// console, not $debug: custom-source runtimes have no $debug.
 export function createLogger(): Console {
   const prefix = `[${__MANIFEST_ID__}]`;
   return {

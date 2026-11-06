@@ -17,11 +17,8 @@ import {
 import { syncToken } from "../utils/token";
 import type { sharedLib } from "./shared-lib";
 
-// Fires every time seanime fetches the user's manga collection — manga
-// library page load, Refresh source, Reload sources, etc. We use the
-// firing as a cross-device-sync trigger: pull progress.json, LWW merge,
-// apply remote-newer entries to seanime via $anilist.updateEntry, and
-// push the merged doc back to the gist.
+// Fires on every collection fetch (library load, refresh/reload sources),
+// which makes it the silent cross-device sync trigger.
 export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
   void (async () => {
     const { createLogger, GistClient, parseProgress } =

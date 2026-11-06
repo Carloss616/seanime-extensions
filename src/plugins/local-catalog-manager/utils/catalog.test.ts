@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { nextId, removeEntry, upsertEntry, validateEntry } from "./catalog.ts";
 
-// parseCatalog / serializeCatalog / resolveUserPreferred / coerceTitle live in
-// src/_utils/local-catalog/parse.test.ts (shared with the source).
+// Shared parse/serialize tests: src/_utils/local-catalog/catalog.test.ts.
 
 describe("nextId", () => {
   test("empty -> 1, else max+1", () => {

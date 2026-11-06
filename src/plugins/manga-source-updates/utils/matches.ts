@@ -2,25 +2,21 @@ import { K_MATCHES } from "./constants";
 import { isLive } from "./store";
 import type { TimestampMeta } from "./types";
 
-// A manual match recorded on ONE instance. seanime's manual-match state is
-// per-install and the plugin can only OBSERVE it (never set it remotely), so a
-// match is NOT converged across devices — each instance owns its own record and
-// the UI surfaces where they disagree (see matchDivergence). The authoring
-// instance is the KEY (see MatchMap), so it's no longer a field here.
+// seanime's manual match is per-install and a plugin can only observe it, never
+// set it, so matches don't converge: each instance keeps its own and the UI
+// shows where they disagree (see matchDivergence).
 export type ManualMatch = TimestampMeta & {
   mappedId: string;
   mappedTitle?: string;
 };
 
-// mediaId → provider → instanceId → record. The instanceId level is what stops
-// one device from clobbering another's match on merge (each writes only its own
-// leaf), and what lets the UI compare instances.
+// mediaId → provider → instanceId. Each device writes only its own leaf, so a
+// merge never clobbers another device's match.
 export type MatchMap = Record<
   string,
   Record<string, Record<string, ManualMatch>>
 >;
 
-// Write THIS instance's match for (manga, provider). Only its own leaf changes.
 export function upsertMatch(
   map: MatchMap,
   mediaId: number,
@@ -40,7 +36,6 @@ export function upsertMatch(
   };
 }
 
-// Tombstone THIS instance's match leaf (no-op if it never recorded one).
 export function tombstoneMatch(
   map: MatchMap,
   mediaId: number,
@@ -59,13 +54,9 @@ export function tombstoneMatch(
   };
 }
 
-// What to persist for a manual-match panel state (`sig` from mappingSigFromHtml)
-// given THIS instance's currently stored record. Idempotent: returns "none" when
-// the store already reflects the panel, so re-observing the same state writes
-// nothing (no updatedAt churn), and a removal on an already-absent record is a
-// no-op. sig: "none"/"empty" = no mapping; "present" = a mapping whose id
-// couldn't be parsed (recorded with an empty mappedId); any other string = the
-// mapped id.
+// Returns "none" when the store already reflects the panel, so re-observing it
+// causes no updatedAt churn. `sig` (mappingSigFromHtml): "none"/"empty" = no
+// mapping, "present" = mapping with an unparsed id, else the mapped id.
 export type MatchAction =
   | { type: "upsert"; mappedId: string }
   | { type: "tombstone" }
@@ -84,13 +75,9 @@ export function resolveMatchAction(
   return { type: "upsert", mappedId };
 }
 
-// Do the instances that HAVE recorded a match for this provider disagree?
-// - `different`: two+ live matches with different ids (matched to different
-//   series) → the counts they produce can't be compared.
-// - `missing`: some instance has a live match, another explicitly removed it.
-// - none: every recorded instance agrees (or only one recorded / all removed).
-// Instances that never observed this provider (absent key) don't count — silence
-// is "unknown", not "disagree". `sig === "present"` (unparsed id) is its own value.
+// `different`: live matches to different series, so their counts don't compare.
+// `missing`: one instance has a live match, another removed it.
+// An instance that never observed the provider is unknown, not a disagreement.
 const PRESENT_SENTINEL = "\0present";
 export function matchDivergence(
   byInstance: Record<string, ManualMatch> | undefined,
@@ -112,11 +99,8 @@ export function matchDivergence(
   return { diverges: false, reason: "" };
 }
 
-// (mediaId, provider) pairs THIS instance has a live manual match for, keyed
-// `${mediaId}\0${provider}`. A manually-matched provider returns a manually
-// chosen series, so its scan probe is INSTANCE-relative — the sync keeps those
-// probes local-only (see performSync) to avoid a cross-instance LWW ping-pong
-// when devices matched differently.
+// A manually matched provider's probe is instance-relative, so sync keeps
+// these pairs local-only; devices that matched differently would ping-pong.
 export function liveLocalMatchPairs(
   matches: MatchMap,
   instanceId: string,

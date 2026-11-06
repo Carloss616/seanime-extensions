@@ -1,12 +1,6 @@
-// AniList ↔ MangaUpdates link persistence over $storage. $storage.set("mu_link_<id>",
-// obj) expands each field into its own dotted leaf key (mu_link_<id>.cover, …) and
-// get() reconstructs the object.
-//
-// THE GOTCHA: $storage.keys() returns every leaf key AND the parent node, so a
-// naive `indexOf("mu_link_") === 0` enumeration matches the dotted sub-keys too —
-// parseInt("159441.cover") === 159441 then yields duplicate rows. listMULinkIds()
-// matches only top-level `mu_link_<digits>` keys, both skipping the sub-keys and
-// deduping them back to the parent id.
+// $storage.set expands an object into dotted leaf keys (mu_link_<id>.cover, …)
+// and keys() returns those leaves plus the parent. listMULinkIds therefore
+// matches only `mu_link_<digits>`: parseInt("159441.cover") would duplicate rows.
 
 import type { MULink } from "./types";
 

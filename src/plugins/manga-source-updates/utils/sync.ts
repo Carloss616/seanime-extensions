@@ -18,36 +18,26 @@ import type {
   TimestampMeta,
 } from "./types";
 
-// The five sync maps. Field names match the K_* $storage keys
-// (digest/exclusions/pins/probes/matches) so the wire layout, the storage
-// layer, and the gist file names all read the same. `digest` is one-level
-// (mediaId → row); the rest are two-level (mediaId → providerId → record).
-//
-// LocalMaps is keyed by this instance's mediaId (as held in $storage); WireMaps
-// is the same shape with keys translated to universal wire keys (native →
-// number-string, custom-source → cs:manifestId:localId). Distinct aliases keep
-// the push/pull boundary legible even though the shapes are identical.
+// Field names match the K_* $storage keys and the gist file names. LocalMaps is
+// keyed by this instance's mediaId, WireMaps by universal wire keys (see
+// sync-keys.ts): same shape, distinct aliases to keep push/pull legible.
 export interface LocalMaps {
   digest: Record<string, StoredResult>;
   exclusions: Record<string, Record<string, ExcludedRecord>>;
   pins: Record<string, Record<string, PinRecord>>;
   probes: Record<string, Record<string, ProviderProbe>>;
-  // 3-level: mediaId → provider → instanceId → record (per-instance, not merged
-  // into one shared value — see utils/matches.ts).
+  // Per-instance leaves, never merged into one shared value (see matches.ts).
   matches: Record<string, Record<string, Record<string, ManualMatch>>>;
 }
 export type WireMaps = LocalMaps;
 
-// A syncable map/section. Used to scope a push to only the file(s) an edit
-// touched (manual edits push live; scans push their own sections at the end).
 export type SyncSection = keyof LocalMaps;
 
 export function emptyLocalMaps(): LocalMaps {
   return { digest: {}, exclusions: {}, pins: {}, probes: {}, matches: {} };
 }
 
-// Sync gist layout: ONE gist, one file per map (so no single file grows huge).
-// DIGEST is listed FIRST (the head/discovery file). `level` = key depth.
+// One file per map so no single file grows huge. `level` = key depth.
 export const SYNC_FILES: Array<{
   section: keyof LocalMaps;
   file: string;
@@ -61,11 +51,9 @@ export const SYNC_FILES: Array<{
 ];
 export const ALL_SYNC_FILES = SYNC_FILES.map((s) => s.file);
 
-// Split/rejoin specific (mediaId, provider) cells of a 2-level map by a
-// `${mediaId}\0${provider}` key set (mediaId/provider never contain \0).
-// `omitCells` drops those cells (used to keep instance-relative probes OFF the
-// wire); `reinjectCells` restores them from a source snapshot into the merged
-// result (so the write-back doesn't lose/overwrite this instance's own values).
+// Cells are keyed `${mediaId}\0${provider}` (neither contains \0). omitCells
+// keeps instance-relative probes off the wire; reinjectCells restores them
+// after the merge so write-back keeps this instance's own values.
 export function omitCells<T>(
   map: Record<string, Record<string, T>>,
   pairs: Set<string>,
@@ -100,9 +88,7 @@ export function reinjectCells<T>(
   return out;
 }
 
-// A record's effective merge timestamp: the later of its edit and its tombstone.
-// So a delete newer than an edit wins, and an edit newer than a tombstone
-// resurrects. Missing timestamps read as 0.
+// A delete newer than an edit wins; an edit newer than a tombstone resurrects.
 export function effTs(rec: TimestampMeta): number {
   return Math.max(rec.updatedAt ?? 0, rec.deletedAt ?? 0);
 }
@@ -110,11 +96,8 @@ export function effTs(rec: TimestampMeta): number {
 function pick<T extends TimestampMeta>(l: T | undefined, r: T | undefined): T {
   if (!l) return { ...(r as T) };
   if (!r) return { ...l };
-  // Tie → REMOTE wins (deterministic; MSU has no monotonic axis to break ties
-  // on). Remote-wins is what makes ties CONVERGE: on a tie the local side adopts
-  // remote's content, so its next serialize is byte-equal to remote and no
-  // further push fires. Local-wins would ping-pong — each instance keeps
-  // re-pushing its own version of a tied record forever.
+  // Tie → remote wins, so ties converge: local adopts remote, serializes
+  // byte-equal and stops pushing. Local-wins would ping-pong between instances.
   return effTs(l) > effTs(r) ? { ...l } : { ...r };
 }
 
@@ -140,9 +123,8 @@ function mergeTwoLevel<T extends TimestampMeta>(
   return out;
 }
 
-// mediaId → provider → instanceId → record. Each instance only ever writes its
-// own instanceId leaf, so the per-leaf LWW never clobbers another instance's
-// match — a delete on device A survives device B re-asserting its own leaf.
+// Each instance writes only its own instanceId leaf, so per-leaf LWW never
+// clobbers another instance's match.
 function mergeThreeLevel<T extends TimestampMeta>(
   local: Record<string, Record<string, Record<string, T>>>,
   remote: Record<string, Record<string, Record<string, T>>>,
@@ -168,7 +150,8 @@ function sortObj(o: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(o).sort()) {
     const v = o[k];
-    if (v === null || v === undefined) continue; // drop nullish so $storage blanks don't leak
+    // $storage round-trips undefined as null; don't leak those blanks.
+    if (v === null || v === undefined) continue;
     out[k] =
       v && typeof v === "object" && !Array.isArray(v)
         ? sortObj(v as Record<string, unknown>)
@@ -183,14 +166,13 @@ function sortMap(
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(m).sort()) {
     const sorted = sortObj(m[k]);
-    if (Object.keys(sorted).length === 0) continue; // drop empty inner map so it doesn't look "changed" vs. an absent key
+    // An empty map must serialize like an absent key, or it reads as changed.
+    if (Object.keys(sorted).length === 0) continue;
     out[k] = sorted;
   }
   return out;
 }
 
-// 3-level canonical sort (mediaId → provider → instanceId → record), dropping
-// empties at each level so an absent key and an empty map serialize the same.
 function sortMap3(
   m: Record<string, Record<string, Record<string, unknown>>>,
 ): Record<string, unknown> {
@@ -210,23 +192,15 @@ function serializeSection(map: unknown, level: 1 | 2 | 3): string {
       : level === 2
         ? sortMap(map as Record<string, Record<string, unknown>>)
         : sortObj(map as Record<string, unknown>);
-  // Indented for readability in the GitHub gist UI; canonical key order keeps
-  // byte-equal pushes no-op on GitHub.
+  // Indented for the gist UI; canonical key order keeps equal content byte-equal.
   return JSON.stringify(canon, null, 2);
 }
 
-// The ONLY digest fields that are instance-INVARIANT and thus safe to sync.
-// `latest`, `sources`, `newSources` and `kind` are DERIVED from each instance's
-// own installed providers + probes + live exclusions, so a 3-source machine and
-// a 5-source machine legitimately disagree on them. Syncing those made
-// seanime-msu-digest.json churn forever, ping-ponging between each instance's
-// provider count. They ride the wire NOWHERE — every instance recomputes them
-// locally (buildResult / reconcileInactiveProviders) from the synced `probes`
-// map. `read` (reading progress) is likewise OFF the wire: seanime/AniList
-// already syncs progress, and reading a chapter changed it constantly, so
-// syncing it churned the digest on every read — each instance re-reads it from
-// its own collection (refreshProgress). Keep this list to fields that are the
-// same on every device AND stable between reads.
+// Only fields equal on every device and stable between reads may sync.
+// latest/sources/newSources/kind derive from each instance's own providers
+// (syncing them ping-ponged the digest between instances); `read` changes on
+// every chapter read and AniList already syncs it. Each instance recomputes
+// those locally (reconcileInactiveProviders, refreshProgress).
 const DIGEST_WIRE_FIELDS = [
   "title",
   "cover",
@@ -234,9 +208,6 @@ const DIGEST_WIRE_FIELDS = [
   "deletedAt",
 ] as const satisfies (keyof DigestWire)[];
 
-// Strip a digest record down to its syncable (invariant) fields — a DigestWire.
-// Dropping the derived fields here is what keeps the digest file byte-stable
-// across instances with different provider sets.
 function projectDigestRecord(r: DigestWire): DigestWire {
   const out: Record<string, unknown> = {};
   for (const f of DIGEST_WIRE_FIELDS) {
@@ -253,8 +224,6 @@ function projectDigest(
   return out;
 }
 
-// Each map → its own canonical gist-file content. digest first (projected to its
-// invariant fields so instance-relative counts never hit the wire).
 export function wireMapsToFiles(maps: WireMaps): Record<string, string> {
   const out: Record<string, string> = {};
   for (const { section, file, level } of SYNC_FILES) {
@@ -265,8 +234,7 @@ export function wireMapsToFiles(maps: WireMaps): Record<string, string> {
   return out;
 }
 
-// Normalize ONE untrusted record: force a numeric updatedAt and drop a
-// non-numeric deletedAt (so it reads as live, not NaN). Shared by every parser.
+// A non-numeric deletedAt is dropped so the record reads live, not NaN.
 function normalizeRecord<T extends TimestampMeta>(rec: object): T {
   const r = rec as { updatedAt?: unknown; deletedAt?: unknown };
   const parsed = {
@@ -293,7 +261,6 @@ function parseMap(src: unknown): Record<string, Record<string, TimestampMeta>> {
   return out;
 }
 
-// 3-level parse for the matches map (mediaId → provider → instanceId → record).
 function parseMatches(
   src: unknown,
 ): Record<string, Record<string, Record<string, ManualMatch>>> {
@@ -312,8 +279,7 @@ function parseMatches(
       for (const [iid, rec] of Object.entries(
         byInst as Record<string, unknown>,
       )) {
-        // Only a real leaf (object with a string mappedId). Drops pre-3-level
-        // records and the char-exploded corruption they produced.
+        // Drops pre-3-level records and the char-exploded corruption they made.
         if (
           rec &&
           typeof rec === "object" &&
@@ -347,7 +313,6 @@ function parseJsonObj(raw: string): unknown {
   }
 }
 
-// Remote gist files → in-memory wire maps (tolerant of empty/malformed files).
 export function filesToWireMaps(files: Record<string, string>): WireMaps {
   return {
     digest: parseResults(parseJsonObj(files[SYNC_FILE_DIGEST] ?? "")),
@@ -453,27 +418,19 @@ export function localizeWireMaps(
   return { maps: out, unresolved: [...unresolved] };
 }
 
-// Overlay the merge's authoritative SYNCED fields (title/cover + the
-// updatedAt/deletedAt merge metadata) onto a local digest row while keeping that
-// row's LOCAL fields (read + latest/sources/newSources/kind — read re-read from
-// the collection by refreshProgress, the rest recomputed by
-// reconcileInactiveProviders from this instance's probes). deletedAt follows the
-// merge exactly, so a resurrection (merge result has no tombstone) drops the old
-// one. `wire` may still carry derived fields in memory (they're only stripped at
-// serialize) — projectDigestRecord takes exactly the synced fields, so reusing
-// it here keeps "what's synced" defined in one place (DIGEST_WIRE_FIELDS).
+// Takes the merge's synced fields but keeps the row's local-only ones. `wire`
+// may still carry derived fields in memory (stripped only at serialize), so
+// projectDigestRecord picks the synced ones. A merge without a tombstone is a
+// resurrection, hence the explicit deletedAt drop.
 function applyDigestWire(prev: StoredResult, wire: DigestWire): StoredResult {
   const out: StoredResult = { ...prev, ...projectDigestRecord(wire) };
   if (wire.deletedAt == null) delete out.deletedAt;
   return out;
 }
 
-// Write-back: the localized merged maps are the source of truth for every
-// translatable mediaId; local mediaIds that never made it into the wire maps
-// (custom-source with no ref) are absent from `localized` and kept as-is. So a
-// per-map key union where `localized` wins is correct and lossless — EXCEPT the
-// digest, whose derived fields live only on this instance and must survive the
-// merge (see applyDigestWire).
+// `localized` wins per key; ids that never reached the wire (custom-source
+// with no ref) are kept as-is. The digest overlays instead, so its local-only
+// derived fields survive (see applyDigestWire).
 export function mergeLocalBack(
   existing: LocalMaps,
   localized: LocalMaps,
@@ -489,8 +446,7 @@ export function mergeLocalBack(
   const digest: Record<string, StoredResult> = { ...existing.digest };
   for (const [k, wire] of Object.entries(localized.digest)) {
     const prev = existing.digest[k];
-    // No prior row → adopt as-is; reconcileInactiveProviders fills the derived
-    // fields from probes on the next pass (performSync runs it immediately).
+    // performSync runs reconcileInactiveProviders next, filling derived fields.
     digest[k] = prev ? applyDigestWire(prev, wire) : wire;
   }
   return {
@@ -516,8 +472,7 @@ export async function ensureGist(deps: EnsureGistDeps): Promise<string> {
     deps.setGistId(found);
     return found;
   }
-  // Seed the gist with just the head (digest) file as an empty map; the
-  // remaining files are created on the first push (updateGistFiles).
+  // The other files are created on the first push.
   const info = await deps.client.createGist(
     SYNC_FILE_DIGEST,
     "{}",
@@ -530,25 +485,22 @@ export async function ensureGist(deps: EnsureGistDeps): Promise<string> {
 export interface SyncDeps {
   client: GistClient;
   gistId: string;
-  local: LocalMaps; // snapshot from $storage (RAW, tombstones included)
+  local: LocalMaps; // raw, tombstones included
   sources: SourceMap;
-  // Resolves this instance's extId for a manifest (local index → probe seeded by
-  // the record's own localId). Sync so the pure localize step can run inline.
+  // Synchronous so the pure localize step can run inline.
   extIdForManifest: (manifestId: string, seedLocalId: number) => number | null;
   log: Console;
-  // Restrict the PUSH to these sections' files (pull/merge/write-back always
-  // cover every section — pulling is free and safe). Omit to push all changed
-  // files. Lets a manual edit push only its own file live, while scan-derived
-  // maps (digest/probes) are pushed on the scan's own trigger.
+  // Limits only the PUSH; pull/merge/write-back cover every section. Lets a
+  // manual edit push its own file live while scans push digest/probes later.
   pushSections?: Set<SyncSection>;
 }
 
 export interface SyncResult {
   pushed: boolean;
-  changedFiles: string[]; // gist files actually PATCHed
+  changedFiles: string[];
   writeBack: LocalMaps;
-  dropped: number[]; // local custom-source mediaIds with no ref (not pushed)
-  unresolved: string[]; // remote wire keys we couldn't localize (not written back)
+  dropped: number[]; // custom-source mediaIds with no ref, not pushed
+  unresolved: string[]; // remote keys not localizable here, not written back
 }
 
 export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
@@ -568,7 +520,6 @@ export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
   const remote = filesToWireMaps(remoteFiles);
   const merged = mergeMaps(wireLocal, remote);
 
-  // Push only the files whose canonical content actually changed vs. remote.
   const mergedFiles = wireMapsToFiles(merged);
   const remoteCanon = wireMapsToFiles(remote);
   const changed: Record<string, string> = {};

@@ -5,9 +5,7 @@ import {
 } from "../../../_utils/custom-source-id";
 import type { SourceMap } from "./sources";
 
-// manifestId → this instance's extId, built from the LOCAL K_SOURCES refs.
-// Free and covers the common case (source installed with ≥1 manga in the list).
-// Live refs only — a tombstoned ref's extId is stale.
+// A tombstoned ref's extId is stale.
 export function buildManifestExtIdIndex(
   sources: SourceMap,
 ): Record<string, number> {
@@ -24,13 +22,8 @@ export interface ProbeDeps {
   sleep: (ms: number) => void;
 }
 
-// Cold-start fallback for a manifest with ZERO local manga: iterate extId 1..1023,
-// asking $anilist.getManga for the synthetic mediaId of (extId, localId) and
-// accepting the one whose siteUrl decodes to the target manifest. `localId` is a
-// known-good id taken from the remote wire record. Yields every 64 iterations so
-// the ~1023 sync calls don't block the runtime. ponytail: linear probe, 1-3s
-// worst case, cached by the caller per sync run — only runs for a source with no
-// local manga, which is rare.
+// Fallback for a manifest with no local manga; `localId` comes from a remote
+// record. Linear probe, 1-3s worst case, cached per sync run by the caller.
 export function probeExtId(
   manifestId: string,
   localId: number,
@@ -44,7 +37,7 @@ export function probeExtId(
         return extId;
       }
     } catch (_) {
-      // getManga throws for unknown mediaIds — keep probing.
+      // getManga throws for unknown mediaIds.
     }
   }
   return null;

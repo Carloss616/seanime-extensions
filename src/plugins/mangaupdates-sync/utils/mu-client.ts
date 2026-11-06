@@ -23,16 +23,12 @@ export class MUClient extends MUClientBase {
   private declare tokenKey: string;
   private declare statusList: Record<string, number>;
 
-  // fetchFn indirection lets the same class work in either runtime: pass
-  // `ctx.fetch.bind(ctx)` from UI scope, or the plain `fetch` global from hook scope.
+  // UI scope passes `ctx.fetch.bind(ctx)`, hook scope the global `fetch`.
   constructor(fetchFn: typeof fetch) {
     super();
     this.tokenKey = "mu_session_token";
-    // Numeric ids of MU's built-in lists. `POST /v1/lists/series/update`
-    // requires the numeric `list_id`, not the "reading"/"complete"/... string
-    // keys returned by `GET /v1/series/{id}` under `rank.lists`. Verified by
-    // visiting mangaupdates.com/lists/N for N=0..4. Custom user lists use
-    // ids >= 100 and are out of scope here.
+    // /lists/series/update needs MU's numeric list_id, not the string keys in
+    // `rank.lists` (verified at mangaupdates.com/lists/0..4).
     this.statusList = {
       CURRENT: 0, // Reading
       PLANNING: 1, // Wish
@@ -59,8 +55,6 @@ export class MUClient extends MUClientBase {
     });
   }
 
-  // No login required — attaches the stored session token only if present (it
-  // slightly enriches results but isn't mandatory).
   async search(query: string, page = 1, perpage = 10): Promise<MUResult[]> {
     const token = await this.ensureToken();
     const data = await this._search(query, { page, perPage: perpage, token });
@@ -76,8 +70,7 @@ export class MUClient extends MUClientBase {
     return token;
   }
 
-  // `refresh=true` forces a fresh login, bypassing the cache — used by `req`'s
-  // onRefreshToken to recover from an expired token.
+  // `refresh` bypasses the cached token; req's onRefreshToken uses it on expiry.
   private async ensureToken(refresh = false): Promise<string> {
     let token = refresh ? undefined : $storage.get<string>(this.tokenKey);
     const username = $getUserPreference("username");
@@ -128,8 +121,7 @@ export class MUClient extends MUClientBase {
     }
   }
 
-  // Rating (0-10) is derived from AniList's 0-100 scoreRaw. Score lives behind a
-  // separate endpoint — `/lists/series/update` silently drops any `rating` field.
+  // `/lists/series/update` silently drops a `rating` field, hence this endpoint.
   async pushRating(seriesId: number, scoreRaw: number): Promise<void> {
     if (scoreRaw <= 0) return;
     const token = await this.ensureToken();

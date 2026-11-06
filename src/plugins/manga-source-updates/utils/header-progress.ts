@@ -8,8 +8,7 @@ export function createHeaderProgressReader(ctx: $ui.Context) {
   ): Promise<number | null> => {
     const fromBadge = await parseDomNumber(badgeEl);
     if (fromBadge != null) return fromBadge;
-    // Only trust the cache when not reacting to a specific badge node — a
-    // provided badgeEl with a failed parse must not return a stale cache.
+    // A given badge whose parse failed must not get the stale cache.
     if (badgeEl == null && cache != null) return cache;
     try {
       const els = await ctx.dom.query(

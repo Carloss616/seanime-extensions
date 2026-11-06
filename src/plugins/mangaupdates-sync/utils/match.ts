@@ -15,9 +15,8 @@ export function mangaTitles(manga: $app.AL_BaseManga | undefined): string[] {
   ];
 }
 
-// Matches via seanime's native scanner matcher ($scannerUtils.compareTitles, 0..1).
-// Rejects (undefined) when nothing clears `minScore`: a missing link is recoverable
-// (manual link button), but a wrong auto-link gets cached and silently corrupts syncs.
+// Returns undefined below `minScore`: a missing link is fixable by hand, but a
+// wrong auto-link gets cached and silently corrupts syncs.
 export function pickBestMatch(
   titles: string[],
   results: MUResult[],
@@ -34,6 +33,6 @@ export function pickBestMatch(
       best = r;
     }
   }
-  // ponytail: fixed 0.8 threshold. Make it a userConfig field only if real titles miss it.
+  // Fixed 0.8 threshold; make it a userConfig field only if real titles miss it.
   return bestScore >= minScore ? best : undefined;
 }

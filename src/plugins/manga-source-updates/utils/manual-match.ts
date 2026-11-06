@@ -1,5 +1,5 @@
-// Manual-match modal signatures — the main panel shows either "Current mapping:
-// <id>" (after save) or `<p class="…">No manual match</p>`; nested confirm is separate.
+// The manual-match panel shows either "Current mapping: <id>" or
+// "No manual match"; its nested confirm dialog is separate.
 
 /** `null` = still loading / not the main panel body yet. */
 export function mappingSigFromHtml(html: string): string | null {

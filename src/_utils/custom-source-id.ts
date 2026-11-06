@@ -1,11 +1,7 @@
-// Custom-source mediaId codec (see CLAUDE.md "Custom-source mediaId encoding" +
-// seanime's internal/customsource/customsource.go):
-//
+// seanime's internal/customsource/customsource.go:
 //   mediaId = EXT_ID_OFFSET + (extensionIdentifier << 40) + localId
-//
-// EXT_ID_OFFSET is the boundary between AniList ids (< 2^31) and custom-source
-// ids; LOCAL_ID_RANGE is the per-extension localId range (2^40). JS bitwise ops
-// are int32, so all arithmetic here uses `*`/`%`/`Math.floor` instead of shifts.
+// AniList ids sit below EXT_ID_OFFSET. JS bitwise ops are int32, so this uses
+// `*` / `%` / Math.floor instead of shifts.
 
 export const EXT_ID_OFFSET = 0x80000000;
 export const LOCAL_ID_RANGE = 0x10000000000;
@@ -28,9 +24,8 @@ export function encodeMediaId(extId: number, localId: number): number {
   return EXT_ID_OFFSET + extId * LOCAL_ID_RANGE + localId;
 }
 
-// Extract the custom-source MANIFEST id from a seanime-wrapped siteUrl:
+// seanime wraps a custom-source siteUrl as:
 //   ext_custom_source_<manifest-id>|END|<original-url>
-// Returns undefined for a native AniList entry or a malformed wrapper.
 export function parseCustomSourceManifestId(
   siteUrl: string | undefined,
 ): string | undefined {
@@ -42,8 +37,7 @@ export function parseCustomSourceManifestId(
   return id || undefined;
 }
 
-// Stable cross-instance identity: manifest id + provider-local id (both stable
-// across installs, unlike the synthetic mediaId whose extId differs per install).
+// Stable across installs, unlike mediaId, whose extId differs per install.
 export function stableCustomSourceKey(
   manifestId: string,
   localId: number,

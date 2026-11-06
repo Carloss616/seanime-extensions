@@ -1,21 +1,10 @@
-// Reusable searchable entry-list section for plugin trays.
+// Takes `tray` rather than closing over it: the build inlines this into
+// serialized $ui.register callbacks, which can't see module scope.
 //
-// PURE FUNCTION: it receives the `tray` instance plus a declarative row spec,
-// so the build can inline it into a serialized $ui.register callback without
-// closing over module scope (goja re-evals callbacks in a fresh runtime — see
-// CLAUDE.md "Splitting an extension across multiple files").
-//
-// Opinionated rows: instead of arbitrary pre-built segments, a row declares
-// what it HAS (year / status / chapter / external link / in-place open) and
-// the component renders the present pieces, dot-separated, in a fixed order:
-//
-//   {year} · {status pill} · {warn pill} · c.{chapter} · Open ↗ · Open →
-//
-// Trailing `actions` (edit / delete / unlink / apply buttons) are still passed
-// pre-built, because their onClick handlers close over per-plugin state.
-//
-// Cover slot: `cover` URL → tray.img; absent/empty → initials avatar tinted
-// from the row title (stable HSL hash, up to two alphanumeric chars).
+// Rows declare what they have; the present pieces render dot-separated in a
+// fixed order: {year} · {status} · {warn} · c.{chapter} · Open ↗ · Open →
+// `actions` stay pre-built because their onClick handlers close over
+// per-plugin state.
 
 import { LABEL_STYLE } from "./text";
 
@@ -23,29 +12,20 @@ export interface EntryListRow {
   cover?: string;
   title: string;
   year?: number;
-  // Rendered as a native tray.badge. `intent` drives the color.
   status?: {
     label: string;
     intent?: $ui.BadgeComponentIntent;
   } & $ui.ComponentProps;
-  // Optional warning pill after `status` (e.g. a cross-device manual-match
-  // divergence). Same sub-line, defaults to `warning` intent.
   warn?: {
     label: string;
     tooltip?: string;
     intent?: $ui.BadgeComponentIntent;
   } & $ui.ComponentProps;
-  // Rendered as "c.{chapter}".
   chapter?: number | string;
-  // "Open ↗" underlined external link (new tab) with an optional tooltip.
   openExternal?: { href: string; tooltip?: string };
-  // "Open →" underlined in-place open. `onClick` is a registered handler id
-  // (string) or the result of ctx.eventHandler(...) — the component can't make
-  // handlers itself (it has no ctx), so the caller wires the navigation.
+  // A handler id from ctx.eventHandler: the component has no ctx to make one.
   openInPlace?: { onClick?: string; tooltip?: string };
-  // Pre-built trailing buttons (edit / delete / unlink / apply …).
   actions?: unknown[];
-  // Row dim factor (e.g. 0.5 while drifting).
   opacity?: number;
 }
 
@@ -63,13 +43,9 @@ export interface EntryListConfig {
   noMatchText: string;
   showSearchRow?: boolean; // default true
   searchButtonLabel?: string; // default "🔍 Search"
-  /** When false, header shows only `headerLabel` (no "(N)" count). Default true. */
-  showHeaderCount?: boolean;
+  showHeaderCount?: boolean; // default true
 }
 
-// Stable HSL tint + up to two initials when a row has no cover URL (e.g. a
-// manga provider with no icon API). Pure so the build inlines it into serialized
-// callbacks alongside entryList.
 function initialsCover(tray: $ui.Tray, name: string): unknown {
   const label = String(name);
   const clean = label.replace(/[^a-zA-Z0-9]/g, "");
@@ -78,8 +54,7 @@ function initialsCover(tray: $ui.Tray, name: string): unknown {
   for (let i = 0; i < label.length; i++) {
     h = (h * 31 + label.charCodeAt(i)) % 360;
   }
-  // tray.flex is already display:flex, so alignItems/justifyContent reliably
-  // center the initials (a plain div's flex didn't always apply in the tray).
+  // tray.flex, not a div: a div's display:flex didn't always apply in the tray.
   return tray.flex(
     [
       tray.text(initials, {
@@ -108,13 +83,11 @@ function initialsCover(tray: $ui.Tray, name: string): unknown {
 
 export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
   const coverBox = (src: string | undefined, title: string) => {
+    // String(): a Go-wrapped src (e.g. media.coverImage.large) fails
+    // tray.img's string type assertion.
     const url = src != null ? String(src).trim() : "";
     if (url) {
       return tray.img({
-        // Coerce: `src` may be a Go-wrapped string (e.g. a Go-bound
-        // media.coverImage.large), and tray.img's Go handler type-asserts a
-        // plain string — passing the wrapped value throws "expected string,
-        // got *...". See CLAUDE.md goja boundary.
         src: url,
         style: {
           width: "44px",
@@ -128,11 +101,9 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
     return initialsCover(tray, title);
   };
 
-  // seanime's tray.badge is a fixed-height (h-[1.2rem]) inline-flex box that
-  // optically centers its glyph. Raw text (spans, the collapsed link/button)
-  // rides a line-height:1.5 line box instead, so under the row's align-items:
-  // center its glyph lands ~1-2px off the badge center — the misalignment.
-  // Give every non-badge segment the SAME box as the badge so all centers match.
+  // seanime's tray.badge is a 1.2rem inline-flex box; plain text rides a
+  // line-height:1.5 box and lands 1-2px off its center. Every non-badge
+  // segment gets the badge's box so all centers match.
   const SEG_BOX = {
     display: "inline-flex",
     alignItems: "center",
@@ -164,10 +135,8 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
         tray.badge(row.status.label, {
           intent: row.status.intent ?? "gray",
           size: "sm",
-          // Only spread style/className when set: a literal `className: undefined`
-          // key still reaches goja, and the Go badge binding reads it as a string
-          // → "expected string, got nil" panic (a bare `{intent}` badge works
-          // because the key is absent, not present-but-undefined).
+          // Spread only when set: a present-but-undefined key reaches the Go
+          // binding and panics "expected string, got nil".
           ...(row.status.style ? { style: row.status.style } : {}),
           ...(row.status.className ? { className: row.status.className } : {}),
         }),
@@ -193,11 +162,6 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
         }),
       );
     }
-    // Open ↗ (external <a>) and Open → (in-place <button>) share one style so
-    // they read as a uniform pair AND match the metadata scale (year / c.N).
-    // Same fixed-height inline-flex box as SEG_BOX (and the badge) so their
-    // underline centers on the row exactly like every other segment — the
-    // old height:auto collapse left the Button/anchor line box a couple px off.
     const linkStyle: Record<string, string> = {
       ...SEG_BOX,
       background: "transparent",
@@ -247,8 +211,7 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
     });
     const middle = tray.stack(
       [
-        // Coerce at the trust boundary: row.title may arrive empty/null from
-        // $storage or an AniList lookup, and tray.text panics on a falsy text.
+        // tray.text panics on a falsy text; titles from $storage may be empty.
         tray.text(String(row.title || "Untitled"), {
           style: {
             fontWeight: "600",
@@ -258,13 +221,9 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
             whiteSpace: "nowrap",
           },
         }),
-        // lineHeight:1 on the ROW is the real fix: a tooltip-wrapped badge is
-        // rendered by seanime inside a block <div class="w-fit"> that inherits
-        // the tray's line-height (1.5). That inflates the div's text strut past
-        // the 1.2rem badge, so the badge inside it aligns by baseline (not
-        // centered) and drifts vs. bare badges. Collapsing line-height here
-        // (it inherits into that wrapper we can't style) makes every child —
-        // wrapped or bare — center identically. SEG_BOX handles the plain spans.
+        // seanime wraps a tooltip badge in a block div that inherits
+        // line-height 1.5, so it aligns by baseline and drifts. We can't style
+        // that div, but it inherits lineHeight:1 from this row.
         tray.flex(subLineChildren, {
           gap: 0,
           style: { alignItems: "center", lineHeight: "1" },
@@ -374,8 +333,6 @@ export function entryList(tray: $ui.Tray, cfg: EntryListConfig): unknown {
     for (const row of cfg.rows) out.push(entryRow(row));
   }
 
-  // A self-contained section: 8px internal rhythm regardless of how the caller
-  // composes it (so the page-level gap can't leak into the rows). Any divider
-  // above it is emitted by the caller as a page-stack sibling (see joinDividers).
+  // Its own stack so the caller's page gap can't leak into the rows.
   return tray.stack(out, { gap: 2 });
 }

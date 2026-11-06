@@ -1,16 +1,11 @@
 import type { ExcludedRecord, PinRecord } from "./types";
 
-// Exclusion + pin RECORD maps, keyed by mediaId (string) then providerId.
 export type ExcludedMap = Record<string, Record<string, ExcludedRecord>>;
 export type PinnedMap = Record<string, Record<string, PinRecord>>;
 
-// Tombstone the LIVE exclusion + pin records in scope, so the next scan
-// re-discovers every source from 0 while the clear can still propagate to
-// other instances later (tombstones are kept, not deleted). Pins are cleared
-// alongside exclusions — otherwise a previously-toggled source would stay
-// immune to auto-exclude and "affect" the from-scratch rediscovery. Omit
-// mediaId to clear ALL manga, pass one to clear a single manga. Pure (new
-// maps, no $storage) so it can be tested.
+// Tombstones, not deletes, so the clear propagates to other instances. Pins go
+// too, or a pinned source would stay immune to the rediscovery's auto-exclude.
+// Omit mediaId to clear every manga.
 export function clearedExclusions(
   excluded: ExcludedMap,
   pinned: PinnedMap,

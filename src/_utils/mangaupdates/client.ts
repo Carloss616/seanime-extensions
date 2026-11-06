@@ -6,12 +6,7 @@ class MUTokenExpiredError extends Error {
 }
 
 export abstract class MUClientBase {
-  // `declare` keeps these TYPE-ONLY (no runtime emit); assign in the
-  // constructor. A bare field initializer (`baseUrl = "..."`) can lower to a
-  // `__publicField(this, ...)` helper that lives at bundle module scope —
-  // unreachable from inside a goja-isolated callback body, throwing
-  // `ReferenceError: __publicField is not defined`. See CLAUDE.md "Class-field
-  // gotcha inside helper classes".
+  // `declare`: no `__publicField` emit, which a re-evaled callback can't see.
   protected declare baseUrl: string;
   protected declare fetchFn: typeof fetch;
 

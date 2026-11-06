@@ -82,12 +82,8 @@ import type {
   StoredResult,
 } from "../utils/types";
 
-// Scan the reading list (all CURRENT entries) and, per manga, probe every
-// installed source to find new chapters. Traffic is cut by TTL (skip a manga
-// scanned recently) and auto-exclude (a source that returns no match / errors /
-// sits far behind the reading progress is remembered and skipped next time).
-// There is NO per-manga "selected provider": seanime owns the reader's source
-// selection, so we just report the best (most unread) across the user's sources.
+// No per-manga "selected provider": seanime owns the reader's source selection,
+// so we report the best (most unread) across all the user's sources.
 
 export const register = (ctx: $ui.Context) => {
   const log = createLogger();
@@ -102,7 +98,6 @@ export const register = (ctx: $ui.Context) => {
 
   const scanning = ctx.state<boolean>(false);
   const cancelRequested = ctx.state<boolean>(false);
-  // Seed from the last persisted scan so a reload shows results immediately.
   const hydrated = hydrateResults();
   const status = ctx.state<string>(
     hydrated.length ? "Showing last scan — Scan to refresh" : "",
@@ -114,26 +109,21 @@ export const register = (ctx: $ui.Context) => {
   const detailCover = ctx.state<string>("");
   const detailRead = ctx.state<number>(0);
   const probingId = ctx.state<number | null>(null);
-  // Provider id being scanned individually (single-source rescan / include),
-  // "" = none. One at a time keeps the merge simple.
+  // Single-source rescan/include ("" = none); one at a time keeps merge simple.
   const scanningProvider = ctx.state<string>("");
-  // Per-manga scan progress, shared by the global scan AND the manga-detail scan
-  // (scanOneManga sets it). The detail button reads it when its manga is the one
-  // being evaluated, so global/manga scans surface the same "done/total".
+  // Shared by the global and the detail scan so both show the same done/total.
   const scanProgress = ctx.state<{
     mediaId: number;
     done: number;
     total: number;
   } | null>(null);
-  // Providers currently being fetched in the active per-manga scan (global or
-  // detail). Drives the live spinner on each source's rescan button. Keyed by mediaId
-  // so a global scan on a DIFFERENT manga doesn't light up the open detail rows.
+  // Keyed by mediaId so a global scan on ANOTHER manga doesn't light up the
+  // open detail's rescan spinners.
   const scanningProviders = ctx.state<{
     mediaId: number;
     pids: string[];
   } | null>(null);
-  // Global (whole-list) scan progress, synced to the floating webview panel so
-  // "X/Y + current title" shows on every screen. null = no scan running.
+  // Mirrored into the floating webview panel; null = no scan running.
   const scanStatus = ctx.state<{
     done: number;
     total: number;
@@ -141,10 +131,6 @@ export const register = (ctx: $ui.Context) => {
     cover?: string;
     mediaId: number;
   } | null>(null);
-  // Per-manga source detail (keyed by provider id — one probe per provider),
-  // seeded from $storage so a scanned manga shows its last per-source result
-  // after a reload (unscanned providers render as "not scanned"). setProbes()
-  // keeps the in-memory state and $storage in sync.
   const probeCache = ctx.state<Record<number, ProbeMap>>(hydrateProbes());
   function setProbes(mediaId: number, probes: ProbeMap) {
     const prev = probeCache.get()[mediaId] ?? {};
@@ -153,14 +139,10 @@ export const register = (ctx: $ui.Context) => {
     probeCache.set(next);
     persistProbes(next as Record<string, Record<string, ProviderProbe>>);
   }
-  // mediaId of the manga entry the user is currently viewing (0 = not on one),
-  // tracked via onNavigate so opening the tray on a manga page jumps to it.
+  // 0 = not on a manga entry page.
   const currentMediaId = ctx.state<number>(0);
-  // Confirm-before-run modal, shared by all three whole-list actions (plain
-  // scan, force rescan, clear exclusions) — each fires with no confirmation of
-  // its own (the library "Refresh sources" menu, the tray "…" dropdown items).
-  // Holds which action is pending, or null when closed. Lives in the tray
-  // render tree, so opening it also opens the tray.
+  // Whole-list actions fire with no confirm of their own (library menu, tray
+  // "…" items), so they share this one. It renders in the tray, so it opens it.
   type ConfirmKind = "scan" | "force" | "clear";
   const pendingConfirm = ctx.state<ConfirmKind | null>(null);
 
@@ -168,13 +150,11 @@ export const register = (ctx: $ui.Context) => {
   const lastMappingSigByMedia: Record<number, string | undefined> = {};
   const myInstanceId = getInstanceId();
 
-  // Reactive mirror of the device-flow token so connect/disconnect re-render
-  // the tray ($storage reads aren't reactive). $storage stays authoritative for
-  // the hooks (separate runtimes) — both are written on connect/disconnect.
+  // $storage reads don't re-render the tray, so mirror the token in state.
+  // $storage stays authoritative for the hooks (separate runtimes): write both.
   const oauthTok = ctx.state<string>(
     ($storage.get<string>(K_OAUTH_TOKEN) ?? "").trim(),
   );
-  // Effective token: device-flow OAuth token wins, else the PAT config field.
   const oauthToken = () => oauthTok.get();
   const patToken = () => ($getUserPreference("githubPat") ?? "").trim();
   const syncToken = () => oauthToken() || patToken();
@@ -184,16 +164,11 @@ export const register = (ctx: $ui.Context) => {
 
   const syncing = ctx.state<boolean>(false);
   const syncedAt = ctx.state<number>($storage.get<number>(K_SYNCED_AT) ?? 0);
-  // GitHub OAuth Device Flow connect state: `connecting` guards against a
-  // double-click starting two flows; `deviceStart` drives the "enter this code"
-  // view in renderSyncSection while a flow is in progress.
   const connecting = ctx.state<boolean>(false);
   const deviceStart = ctx.state<$gh.Login.DeviceCode | null>(null);
 
-  // Resolve this instance's extId for a manifest: local K_SOURCES index first
-  // (free), then a probe seeded with the localId of the very record being
-  // localized. Cached per sync run so the ≤1023-call probe runs at most once
-  // per manifest.
+  // K_SOURCES index first (free), else a probe seeded with the record's own
+  // localId. Cached per sync run so the ≤1023-call probe runs once per manifest.
   function makeExtIdResolver(): (
     manifestId: string,
     seedLocalId: number,
@@ -214,10 +189,8 @@ export const register = (ctx: $ui.Context) => {
   let lastSilentFullAt = 0;
   const SILENT_SYNC_COOLDOWN_MS = 10_000;
 
-  // One gist round-trip. Always pull/merge/write-back EVERY section (pulling is
-  // free — one GET — and safe); `pushSections` restricts only which files get
-  // PATCHed. `null` = push all changed files. Concurrency/cooldown are owned by
-  // requestSync, so this just does the work.
+  // Always pulls/merges EVERY section (one GET, safe); `pushSections` only limits
+  // which files get PATCHed (null = all). requestSync owns concurrency/cooldown.
   async function performSync(
     pushSections: SyncSection[] | null,
     reason: string,
@@ -244,8 +217,6 @@ export const register = (ctx: $ui.Context) => {
           probes: omitCells(fullLocal.probes, matchedPairs),
         },
         sources: getSources(),
-        // The resolver probes using the localId of the record being localized,
-        // so no separate remote pre-read is needed to seed it.
         extIdForManifest: makeExtIdResolver(),
         log,
         pushSections: pushSections ? new Set(pushSections) : undefined,
@@ -280,21 +251,14 @@ export const register = (ctx: $ui.Context) => {
       $storage.set(K_SYNCED_AT, now);
       syncedAt.set(now);
 
-      // Re-hydrate the tray's in-memory state from the merged $storage so a
-      // pull that changed rows is reflected without a manual rescan.
       results.set(hydrateResults());
       probeCache.set(hydrateProbes());
-      // The digest's derived fields (latest/sources/newSources/kind) are NOT
-      // synced — recompute them locally from the freshly-merged probes so a
-      // pull (peer probes, a new remote row) is reflected in the counts right
-      // away, and rows adopted from a peer don't display that peer's provider
-      // count. Reads updatedAt-preserving, so this never re-dirties the digest.
+      // Digest-derived fields (latest/sources/newSources/kind) aren't synced:
+      // recompute from the merged probes so pulled rows show THIS instance's
+      // counts. Preserves updatedAt, so it never re-dirties the digest.
       reconcileInactiveProviders();
 
       if (res.pushed) {
-        // Always announce a real push (even a silent live one) with the maps it
-        // uploaded — strip the `seanime-msu-`/`.json` wrapper to bare section
-        // names. A no-op pull stays quiet unless it was a manual Sync now.
         const maps = res.changedFiles
           .map((f) => f.replace("seanime-msu-", "").replace(".json", ""))
           .join(", ");
@@ -302,8 +266,6 @@ export const register = (ctx: $ui.Context) => {
       } else if (!silent) {
         ctx.toast.success("Up to date");
       }
-      // Nudge the frontend to refetch chapter/collection queries the merge may
-      // have affected.
       try {
         $app.invalidateClientQuery([
           "MANGA-get-manga-collection",
@@ -319,18 +281,12 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Serialized, coalescing sync queue. Manual edits push their own file(s) the
-  // instant they happen (`livePush`); scans push their sections at the end; the
-  // tray/cron/connect paths request a full round-trip. goja has no timers, so
-  // coalescing is a pending-set + in-flight guard: a request that arrives while
-  // a drain is running just records its intent and returns, and the drain picks
-  // it up — no edit is dropped, and no two round-trips overlap (concurrent gist
-  // PATCHes would corrupt each other).
+  // goja has no timers, so coalescing is a pending set + in-flight guard: a
+  // request during a drain records its intent and the drain picks it up.
+  // Round-trips never overlap — concurrent gist PATCHes corrupt each other.
   let syncBusy = false;
   let queuedAll = false;
   const queuedSections = new Set<SyncSection>();
-  // Loud = a non-silent request (the manual Sync-now button) is in the batch →
-  // the drained round-trip shows a toast. `reason` is logging-only.
   let queuedLoud = false;
 
   async function requestSync(
@@ -342,8 +298,8 @@ export const register = (ctx: $ui.Context) => {
       if (!silent) ctx.toast.error("Connect GitHub (or add a PAT) first");
       return;
     }
-    // Throttle only the silent FULL round-trips (tray-open / cron / connect) so
-    // reopening the tray doesn't spam GETs. Scoped live pushes always go through.
+    // Throttle only silent FULL round-trips (tray open/cron/connect) so reopening
+    // the tray doesn't spam GETs; scoped live pushes always go through.
     if (push === "all" && silent) {
       const nowMs = Date.now();
       if (nowMs - lastSilentFullAt < SILENT_SYNC_COOLDOWN_MS) return;
@@ -376,11 +332,8 @@ export const register = (ctx: $ui.Context) => {
     void requestSync(sections, "live", true);
   };
 
-  // The HTTP POSTs live in DeviceFlowClient; this owns the poll cadence + UI state.
-  // ponytail: the poll loop BLOCKS the UI runtime via $sleep between polls
-  // (there is no setTimeout). Bounded by expires_in so it can't hang forever;
-  // acceptable for a user-initiated one-time connect. Upgrade path: drive the
-  // poll from cron ticks if the block ever bothers a user.
+  // The poll loop BLOCKS the UI runtime via $sleep (no setTimeout), bounded by
+  // expires_in. Fine for a one-time connect; drive it from cron ticks if not.
   async function connectGitHub(): Promise<void> {
     if (connecting.get()) return;
     connecting.set(true);
@@ -480,8 +433,7 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Read a container for a single provider. Prefer cache / manual match; scan
-  // paths pass skipCache after emptyCache and fall through to title search.
+  // Cache first (respects a manual match); scans pass skipCache after emptyCache.
   async function readContainer(
     mediaId: number,
     provider: string,
@@ -512,21 +464,18 @@ export const register = (ctx: $ui.Context) => {
       });
       return c?.chapters ?? [];
     } catch (e) {
-      // seanime throws for BOTH "no series matched" and a genuine fetch error.
-      // Only the message tells them apart — a no-match returns [] (matched:false,
-      // errored:false → "no match" pill) so it isn't mislabeled "error".
+      // seanime throws for BOTH "no series matched" and a real fetch error; only
+      // the message tells them apart, so a no-match isn't mislabeled "error".
       const msg = String((e as { message?: unknown })?.message ?? e);
       if (isNoMatchError(msg)) return [];
       // SPIKE: log unmatched messages so NO_MATCH_RX can be widened from real
       // seanime output. Remove once the pattern is confirmed complete.
       log.warn(`fetch error (${provider}): ${msg}`);
-      return null; // genuine provider error
+      return null;
     }
   }
 
-  // Build the list-row summary from a set of probes: the best (most unread)
-  // across the currently non-excluded matched sources. Shared by the full scan,
-  // the detail scan, and the single-provider rescan.
+  // Best (most unread) across the active, non-excluded matched sources.
   function buildResult(
     mediaId: number,
     media: ResultRowMedia,
@@ -547,8 +496,7 @@ export const register = (ctx: $ui.Context) => {
         excluded[key]?.[p.provider] == null,
     );
     const maxLatest = matched.reduce((m, p) => Math.max(m, p.latest), 0);
-    // M in "+N · M" = matched sources that actually have unread chapters, not the
-    // total matched count.
+    // M in "+N · M" counts matched sources WITH unread chapters, not all matched.
     const newSources = matched.filter(
       (p) => unreadChapters(read, p.latest) > 0,
     ).length;
@@ -561,13 +509,10 @@ export const register = (ctx: $ui.Context) => {
       ).length;
       kind = availableCount === 0 ? "all-excluded" : "not-matched";
     }
-    // `lastScannedAt` bumps every scan (drives the TTL). `updatedAt` (the synced
-    // LWW clock) bumps ONLY when a synced field changed vs. the stored row, so a
-    // rescan that finds the same title/cover leaves the digest gist file
-    // byte-identical → no churn. `read` is deliberately NOT in this check: it's
-    // off the wire (re-read locally per instance), so reading a chapter must not
-    // bump the synced clock. (reconcile/refreshProgress cherry-pick fields and
-    // keep their own timestamps, so this stamp only lands on real scans.)
+    // `lastScannedAt` bumps every scan (drives the TTL). `updatedAt` is the synced
+    // LWW clock: bumped only when a synced field changed, so an identical rescan
+    // leaves the digest byte-identical. `read` is off the wire (per instance), so
+    // reading a chapter must not bump it.
     const prev = getResults()[key];
     const now = Date.now();
     const syncedSame =
@@ -587,18 +532,8 @@ export const register = (ctx: $ui.Context) => {
     };
   }
 
-  // The one per-manga scan, used by BOTH the full reload and the detail view.
-  // Empties the cache, then fetches each NON-excluded source fresh (excluded
-  // sources are never re-fetched — that's the whole point of excluding), auto-
-  // excluding the bad ones (unless pinned) as it goes — persisting each exclusion
-  // immediately so the detail view moves the row to the Excluded group live.
-  // `onProgress` lets the detail update its list per source. Returns the probe
-  // list (the included sources) + row result.
-  // Record a custom-source entry's stable identity (manifestId + localId) so a
-  // future cross-instance sync can remap it. Native AniList entries yield
-  // undefined and are skipped. No network — reads the siteUrl already on the
-  // collection media. Shared by the full scan and the per-manga detail scan;
-  // idempotent, so it only writes the first time a source is seen.
+  // A custom-source entry's stable identity (manifestId + localId), so a
+  // cross-instance sync can remap it.
   function captureSourceRef(mediaId: number, media: $app.AL_BaseManga) {
     const sref = buildSourceRef(mediaId, media.siteUrl, Date.now());
     if (!sref) return;
@@ -606,6 +541,8 @@ export const register = (ctx: $ui.Context) => {
     if (up.changed) setSources(up.map);
   }
 
+  // Excluded sources are never re-fetched (the point of excluding). Each new
+  // auto-exclusion persists at once so the detail moves the row live.
   async function scanOneManga(
     mediaId: number,
     media: $app.AL_BaseManga,
@@ -625,23 +562,19 @@ export const register = (ctx: $ui.Context) => {
 
     await ctx.manga.emptyCache(mediaId);
     const probes: ProbeMap = {};
-    // Fetch in parallel batches: readContainer is an async fn (a real Promise,
-    // so Promise.all is safe in goja — unlike a raw Go-bound value), so a batch
-    // hits up to BATCH providers at once instead of one-by-one.
+    // Promise.all is safe here: readContainer is an async fn (a real Promise),
+    // unlike a raw Go-bound value in goja.
     const toScan = providerIds.filter((pid) => !isLive(excluded[key]?.[pid]));
     const BATCH = Math.max(
       1,
       Math.floor(Number($getUserPreference("parallelBatch") ?? "10")) || 10,
     );
     scanProgress.set({ mediaId, done: 0, total: toScan.length });
-    // Track which providers are in-flight so the detail rows can show a live spinner.
     const inflight = new Set<string>();
     const publishInflight = () =>
       scanningProviders.set({ mediaId, pids: [...inflight] });
-    // Bump the counter the moment EACH source resolves, not after the whole
-    // batch — otherwise the panel jumps 0→10→20 (by BATCH) and sits idle in
-    // between. goja runs these continuations single-threaded, so `done++` needs
-    // no locking.
+    // Bumped per source, not per batch, or the panel jumps by BATCH and idles in
+    // between. goja runs continuations single-threaded, so `done++` needs no lock.
     let done = 0;
     for (let i = 0; i < toScan.length; i += BATCH) {
       if (cancelRequested.get()) break;
@@ -661,7 +594,6 @@ export const register = (ctx: $ui.Context) => {
       for (const { pid, chs } of fetched) {
         const probe = makeProbe(pid, providers[pid], chs);
         probes[pid] = probe;
-        // Auto-exclude a newly-bad, non-pinned source.
         if (!pinnedForManga.includes(pid)) {
           const kind = classify(
             read,
@@ -673,7 +605,7 @@ export const register = (ctx: $ui.Context) => {
           if (isBadKind(kind)) {
             if (!excluded[key]) excluded[key] = {};
             excluded[key][pid] = { reason: kind, updatedAt: Date.now() };
-            setExcludedMap(excluded); // persist live for the visual
+            setExcludedMap(excluded);
           }
         }
       }
@@ -713,8 +645,6 @@ export const register = (ctx: $ui.Context) => {
         return;
       }
 
-      // Start toast (mirrors the per-manga detail scan), fired only once we know
-      // there's something to scan.
       ctx.toast.info(`Scanning ${entries.length} manga…`);
 
       const ttlMs =
@@ -724,9 +654,7 @@ export const register = (ctx: $ui.Context) => {
 
       const stored = getResults();
 
-      // Seed the working list from what's already shown, so cancelling (or a
-      // crash) leaves the prior rows intact — each manga is UPDATED in place as
-      // it's scanned, never wiped up front.
+      // Updated in place, never wiped up front, so a cancel/crash keeps old rows.
       const out: MangaResult[] = [...results.get()];
       const upsert = (row: MangaResult) => {
         const idx = out.findIndex((r) => r.mediaId === row.mediaId);
@@ -747,7 +675,6 @@ export const register = (ctx: $ui.Context) => {
         captureSourceRef(mediaId, media);
         const title = resolveTitle(media);
         const cover = media.coverImage?.large ?? media.coverImage?.extraLarge;
-        // Advance the global progress (also counts TTL-cached manga below).
         scanStatus.set({
           done: i + 1,
           total: entries.length,
@@ -756,7 +683,6 @@ export const register = (ctx: $ui.Context) => {
           mediaId,
         });
 
-        // TTL skip: a good, fresh prior result is reused without any network.
         const prior = stored[key];
         if (
           !force &&
@@ -776,9 +702,8 @@ export const register = (ctx: $ui.Context) => {
         }
 
         status.set(`Scanning ${i + 1}/${entries.length}: ${title}…`);
-        // Keep the prior row visible while this manga is scanned (toRow overlays
-        // a live "⏳" badge from scanProgress). Only insert a placeholder for a
-        // manga with no existing row, so an established result never blanks out.
+        // A prior row stays visible during its scan (toRow overlays "⏳"); only a
+        // manga with no row gets a placeholder, so a result never blanks out.
         if (!out.some((r) => r.mediaId === mediaId)) {
           upsert({
             title,
@@ -819,12 +744,9 @@ export const register = (ctx: $ui.Context) => {
             });
           },
         );
-        // Persist the per-source probes too, so opening this manga's detail
-        // shows each provider's result instead of "not scanned".
         setProbes(mediaId, probes);
         stored[key] = result;
-        // Persist progressively: a cancel/crash mid-scan keeps the prior data
-        // plus whatever was just scanned, instead of only writing at the end.
+        // Per manga, not just at the end, so a cancel/crash keeps what was scanned.
         setResults(stored);
         upsert({
           ...result,
@@ -853,25 +775,19 @@ export const register = (ctx: $ui.Context) => {
       scanProgress.set(null);
       scanningProviders.set(null);
       scanStatus.set(null);
-      // Push the scan's output once, at the end (covers cancellation too).
       livePush(["digest", "probes", "exclusions"]);
     }
   }
 
-  // A per-manga / per-source scan is in flight — the global scan must not start
-  // on top of it (they'd fight over emptyCache + the shared scanProgress state).
+  // The global scan must not start on top of these: they'd fight over
+  // emptyCache and the shared scanProgress state.
   const individualScanRunning = () =>
     probingId.get() != null || scanningProvider.get() !== "";
 
-  // Gate for wiring MSU scans onto seanime's OWN buttons ("Reload sources" on the
-  // entry page, "Refresh sources" on the library). Default on. MSU's own tray
-  // controls are unaffected — this only governs the native-button hooks.
+  // Governs only the hooks on seanime's OWN buttons, not MSU's tray controls.
   const syncNativeButtons = (): boolean =>
     ($getUserPreference("syncNativeButtons") ?? "true") !== "false";
 
-  // A scan (global OR per-manga) is already running — reject a new trigger with a
-  // toast instead of silently ignoring it (per the concurrency requirement). Any
-  // user-initiated scan entry point routes through this first.
   const rejectIfBusy = (): boolean => {
     if (scanning.get() || individualScanRunning()) {
       ctx.toast.info(
@@ -882,9 +798,8 @@ export const register = (ctx: $ui.Context) => {
     return false;
   };
 
-  // Per-action confirm copy + the work each one runs. clearExclusions/runScan
-  // are hoisted declarations, so referencing them here (before their line) is
-  // fine — .run only fires on confirmation, long after init.
+  // clearExclusions/runScan are hoisted and .run only fires on confirmation, so
+  // referencing them before their line is safe.
   const CONFIRM: Record<
     ConfirmKind,
     { title: string; subtitle: string; button: string; run: () => void }
@@ -916,17 +831,13 @@ export const register = (ctx: $ui.Context) => {
     },
   };
 
-  // Open the confirm modal for a whole-list action (from the library menu, the
-  // tray "↻ Scan", or the "…" dropdown). Guarded so repeated clicks while a
-  // scan runs just toast.
   const requestConfirm = (kind: ConfirmKind) => {
     if (rejectIfBusy()) return;
     pendingConfirm.set(kind);
-    // The modal lives in the tray tree, so the tray must be open to show it.
     try {
       tray.open();
     } catch {
-      /* tray unavailable (not pinned) — run without the modal as a fallback */
+      // tray unavailable (not pinned): run without the confirm
       CONFIRM[kind].run();
     }
   };
@@ -966,16 +877,12 @@ export const register = (ctx: $ui.Context) => {
 
   ctx.registerEventHandler("msu-sync-disconnect", () => {
     $storage.set(K_OAUTH_TOKEN, "");
-    oauthTok.set(""); // reactive: re-render even if syncedAt was already 0
-    // Keep K_GIST_ID so re-connecting re-uses the same gist; clearing the token
-    // is enough to stop syncing. (PAT is a config field the user manages.)
+    oauthTok.set("");
+    // K_GIST_ID is kept so re-connecting reuses the same gist.
     syncedAt.set(0);
     ctx.toast.info("Disconnected. (Clear the PAT config field to fully stop.)");
   });
 
-  // Clear exclusions + pins for a scope so the next scan re-discovers every
-  // source from 0 (pure map logic lives in utils/exclusions; this just does the
-  // $storage I/O around it). Pass a mediaId for one manga, omit for all.
   function clearExclusions(mediaId?: number) {
     const next = clearedExclusions(
       getExcluded(),
@@ -1001,9 +908,7 @@ export const register = (ctx: $ui.Context) => {
     })();
   });
 
-  // Find a manga's media + progress for probing. Searches the WHOLE collection
-  // (any status) so the detail works from a manga entry page too; falls back to
-  // a direct AniList lookup for manga not in the user's list (progress → 0).
+  // Every status, not just CURRENT, so the detail works from any entry page.
   async function findEntry(mediaId: number): Promise<{
     media: $app.AL_BaseManga;
     read: number;
@@ -1031,8 +936,6 @@ export const register = (ctx: $ui.Context) => {
     return null;
   }
 
-  // Persist a manga's row summary to $storage and update the in-memory list
-  // (replace if present, else append). Shared by every scan path.
   function syncRow(mediaId: number, result: StoredResult, reading = true) {
     const cur = results.get();
     const exists = cur.some((r) => r.mediaId === mediaId);
@@ -1055,9 +958,8 @@ export const register = (ctx: $ui.Context) => {
     );
   }
 
-  // Recompute the list-row summary from cached per-source probes (respects
-  // exclusions). The detail view already filters probes live; the stored row
-  // must be updated too or a dropped wrong-match keeps inflating latest/+N.
+  // The detail filters probes live, but the stored row must follow too or a
+  // dropped wrong-match keeps inflating latest/+N.
   function rebuildStoredRow(mediaId: number, readOverride?: number) {
     const cur = results.get().find((r) => r.mediaId === mediaId);
     const probes = probeCache.get()[mediaId];
@@ -1067,9 +969,8 @@ export const register = (ctx: $ui.Context) => {
     syncRow(mediaId, buildResult(mediaId, cur, read, gap, probes));
   }
 
-  // Pull per-source probes from seanime's chapter cache (manual match, reader,
-  // Refresh sources) without emptyCache or title-based re-search — fixes stale
-  // wrong-match counts left in K_PROBES after the user corrects a provider.
+  // Reads seanime's chapter cache (no emptyCache, no title re-search) so a
+  // provider the user re-matched stops showing stale wrong-match counts.
   async function syncProbesFromCache(mediaId: number) {
     if (scanning.get() || individualScanRunning()) return;
 
@@ -1088,11 +989,8 @@ export const register = (ctx: $ui.Context) => {
     for (const pid of providerIds) {
       if (excluded[key]?.[pid] != null) continue;
       const chs = await readCachedContainer(mediaId, pid);
-      // Only UPGRADE from a cache read that actually returned chapters. A miss
-      // (null = thrown, [] = no cached container) must NOT downgrade a
-      // previously-good probe to error/no-match — that made opening the detail
-      // flip every source to "error" when seanime had no cache. Re-fetching a
-      // source stays strictly on-demand (the Scan buttons).
+      // Only UPGRADE from a cache hit: a miss just means seanime has no cache,
+      // so it must not downgrade a good probe to error/no-match.
       if (!chs || chs.length === 0) continue;
       const probe = makeProbe(pid, providers[pid] ?? pid, chs);
       const prev = existing[pid];
@@ -1120,13 +1018,10 @@ export const register = (ctx: $ui.Context) => {
   }
 
   async function probeMangaDetail(mediaId: number) {
-    // One scan at a time: never start on top of another per-manga / per-source
-    // scan or the global scan — they'd share emptyCache + scanProgress and race.
     if (scanning.get() || individualScanRunning()) return;
     probingId.set(mediaId);
-    // This is its own scan op with no cancel button — don't inherit a leftover
-    // `true` from a previously-cancelled global scan (which would make
-    // scanOneManga's loop break immediately and fetch nothing).
+    // A leftover `true` from a cancelled global scan would make scanOneManga's
+    // loop break at once and fetch nothing.
     cancelRequested.set(false);
     try {
       const found = await findEntry(mediaId);
@@ -1150,8 +1045,7 @@ export const register = (ctx: $ui.Context) => {
         found.media,
         found.read,
         gap,
-        // Merge onto the prior probes so already-scanned sources keep their old
-        // result until this run overwrites them — no blank "not scanned" gap.
+        // Merge onto the prior probes so sources don't blank to "not scanned".
         (probes) =>
           setProbes(mediaId, { ...probeCache.get()[mediaId], ...probes }),
       );
@@ -1165,21 +1059,16 @@ export const register = (ctx: $ui.Context) => {
       if (probingId.get() === mediaId) probingId.set(null);
       scanProgress.set(null);
       scanningProviders.set(null);
-      // End-of-scan push (also fires when cancelled from the webview panel —
-      // panel-cancel flips cancelRequested and this scan returns into finally).
       livePush(["digest", "probes", "exclusions"]);
     }
   }
 
-  // Scan one provider (emptyCache + title search), merge probe, refresh list row.
-  // Tray rescan, re-include, and manual-match hook all use this.
   async function scanOneProvider(mediaId: number, provider: string) {
     if (scanning.get() || individualScanRunning()) return;
     scanningProvider.set(provider);
     cancelRequested.set(false); // don't inherit a stale cancel from a prior scan
-    // Single-source fetch — drive the floating panel with a 1-step progress so a
-    // "Checking sources" indicator shows (this path also fires from the
-    // manual-match hook / re-include, outside the detail view's own spinner button).
+    // 1-step progress so the floating panel shows: this also fires from the
+    // manual-match hook / re-include, outside the detail's own spinner.
     scanProgress.set({ mediaId, done: 0, total: 1 });
     try {
       const found = await findEntry(mediaId);
@@ -1190,7 +1079,7 @@ export const register = (ctx: $ui.Context) => {
       await ctx.manga.emptyCache(mediaId);
       const chs = await readContainer(mediaId, provider, titles, year, true);
       scanProgress.set({ mediaId, done: 1, total: 1 });
-      if (cancelRequested.get()) return; // cancelled mid-fetch — drop the result
+      if (cancelRequested.get()) return;
       const probe = makeProbe(provider, providers[provider] ?? provider, chs);
       const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
       const merged = {
@@ -1219,14 +1108,10 @@ export const register = (ctx: $ui.Context) => {
     } finally {
       scanningProvider.set("");
       scanProgress.set(null);
-      // End-of-scan push (also on webview-panel cancel — see probeMangaDetail).
       livePush(["digest", "probes"]);
     }
   }
 
-  // Load the detail header metadata (title / cover / progress) WITHOUT scanning
-  // any provider — cheap collection/AniList lookup only. Used when opening the
-  // detail for a manga that isn't already a scanned list row.
   async function loadDetailMeta(mediaId: number) {
     const found = await findEntry(mediaId);
     if (!found) return;
@@ -1241,9 +1126,7 @@ export const register = (ctx: $ui.Context) => {
     detailRead.set(found.read);
   }
 
-  // Open the detail view for a manga. Does NOT scan — sources show "not scanned"
-  // until the user hits Scan. Only loads header metadata when the manga isn't
-  // already a scanned list row.
+  // Never scans: re-fetching a source stays on demand (the Scan buttons).
   function openDetail(mediaId: number) {
     detailId.set(mediaId);
     void syncProbesFromCache(mediaId);
@@ -1252,10 +1135,6 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Re-scan just the manga currently shown in the detail view. Keeps the prior
-  // per-source results visible and updates them in place as the scan resolves
-  // (probeMangaDetail merges onto the existing probes), instead of blanking
-  // everything to "not scanned" first.
   function rescanCurrent() {
     const id = detailId.get();
     if (id == null || probingId.get() === id) return;
@@ -1263,7 +1142,7 @@ export const register = (ctx: $ui.Context) => {
   }
 
   // Manual exclude/include also pin the source so a later scan's auto-exclude
-  // can't undo the user's choice (matches the fork's pin-on-toggle behavior).
+  // can't undo the user's choice.
   function setExcluded(
     mediaId: number,
     provider: string,
@@ -1290,14 +1169,11 @@ export const register = (ctx: $ui.Context) => {
     pinned[key][provider] = { updatedAt: Date.now() };
     setExcludedMap(excluded);
     setPinnedMap(pinned);
-    // Live push the manual choice immediately. The digest/probes it also nudges
-    // (via the rescan/rebuild below) ride the scan-scoped push, not this one.
+    // Digest/probes changed by the rescan below ride that scan's own push.
     livePush(["exclusions", "pins"]);
     ctx.toast.info(exclude ? "Excluded source" : "Included source");
-    // A re-included source wasn't probed (excluded ones are skipped), so it has
-    // no chapter data yet — scan JUST that source to fetch it (this re-renders
-    // and leaves the other providers' results untouched). Excluding drops the
-    // source from the row summary immediately so a wrong-match can't keep +N.
+    // A re-included source was never probed, so fetch JUST it. Excluding drops
+    // it from the summary at once so a wrong-match can't keep its +N.
     if (!exclude && detailId.get() === mediaId) {
       void scanOneProvider(mediaId, provider);
     } else {
@@ -1306,8 +1182,6 @@ export const register = (ctx: $ui.Context) => {
   }
 
   function toRow(r: MangaResult): EntryListRow {
-    // While the global scan is on this manga, a trailing badge shows live
-    // progress alongside the status pill / details button.
     const prog = scanProgress.get();
     const scanning =
       prog != null && prog.mediaId === r.mediaId
@@ -1372,8 +1246,7 @@ export const register = (ctx: $ui.Context) => {
     );
   }
 
-  // Reading list shows only the manga WITHOUT new chapters — the new ones live
-  // in the section above, so nothing is listed twice (keeps the scroll short).
+  // Only manga WITHOUT new chapters, so none is listed twice.
   function renderResults(): unknown {
     return listSection(
       "Reading list",
@@ -1381,18 +1254,11 @@ export const register = (ctx: $ui.Context) => {
     );
   }
 
-  // Sync status + controls — a self-contained section composed as a page-stack
-  // block (see the tray spacing convention). Not-connected state shows a
-  // "Connect GitHub" button that starts the device flow; while a flow is in
-  // progress this section is replaced entirely by the device-code prompt
-  // (user code + "Open GitHub" link) so the user isn't shown stale controls.
-  // The PAT config field remains a working auth path alongside device flow.
   function renderSyncSection(): unknown {
     const start = deviceStart.get();
     const connected = hasSync();
     const via = oauthToken() ? "GitHub login" : patToken() ? "PAT" : "";
 
-    // Shared connect flow; "Sync now" rides along as a connected-state action.
     return githubConnect(tray, {
       deviceStart: start,
       title: "🌐 Sync",
@@ -1418,8 +1284,6 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Per-manga detail view: every probed source split into AVAILABLE / EXCLUDED
-  // groups (alphabetical), each with an Exclude / Include control.
   function renderDetail(): unknown {
     const id = detailId.get();
     if (id == null) return null;
@@ -1427,10 +1291,7 @@ export const register = (ctx: $ui.Context) => {
     const cur = results.get().find((r) => r.mediaId === id);
     const excluded = getExcludedView();
     const excludedForManga = excluded[key] ?? {};
-    // Probes for this manga, keyed by provider id (empty = never scanned).
     const probeByProvider = probeCache.get()[id] ?? {};
-    // Per-provider manual-match state across instances → an optional warn pill
-    // when this device disagrees with another (different series / removed here).
     const matchesForManga = getMatches()[key] ?? {};
     const matchWarn = (pid: string): EntryListRow["warn"] => {
       const div = matchDivergence(matchesForManga[pid]);
@@ -1447,16 +1308,13 @@ export const register = (ctx: $ui.Context) => {
               "Manually matched on another device, not here — count may be off.",
           };
     };
-    // This manga is being scanned right now. probingId is set synchronously when
-    // the manga scan starts (so the loading state shows on the first re-render,
-    // before the awaits reach scanProgress); scanProgress carries done/total once
-    // fetching begins (also covers the global scan reaching this manga).
+    // probingId is set synchronously, so loading shows on the first re-render
+    // before the awaits reach scanProgress (which also covers the global scan).
     const prog = scanProgress.get();
     const hasProg = prog != null && prog.mediaId === id;
     const scanningThis = probingId.get() === id || hasProg;
-    // Disable the scan controls whenever ANY scan is running — including a global
-    // scan on another manga (scanning.get()) — since only one scan runs at a time
-    // and a click would just be rejected with a toast.
+    // ANY running scan (even global, on another manga) disables these: only one
+    // runs at a time, so a click would just be rejected.
     const busy =
       scanningThis || scanningProvider.get() !== "" || scanning.get();
     const inflight = scanningProviders.get();
@@ -1484,8 +1342,6 @@ export const register = (ctx: $ui.Context) => {
 
     const actionRow = tray.flex(
       [
-        // Only when this manga has exclusions: wipe them + pins and re-discover
-        // from 0 (probeMangaDetail re-fetches every source and re-runs auto-exclude).
         ...(Object.keys(excludedForManga).length > 0
           ? [
               tray.button("Clear exclusions", {
@@ -1534,9 +1390,6 @@ export const register = (ctx: $ui.Context) => {
 
     const providers = ctx.manga.getProviders();
 
-    // Status pill for an available source: "+N" once probed & matched (color
-    // by kind), else the word state ("not scanned" / "error" / "no match"). The
-    // source's latest chapter rides the row's separate `c.{chapter}` slot.
     const sourceStatus = (
       p: ProviderProbe | undefined,
     ): { label: string; intent: $ui.BadgeComponentIntent } => {
@@ -1552,8 +1405,6 @@ export const register = (ctx: $ui.Context) => {
       return { label: `+${newCount}`, intent };
     };
 
-    // AVAILABLE row: every non-excluded provider (probed or not). status =
-    // source state, chapter = its latest, actions = rescan + Exclude dropdown.
     const availableRow = (pid: string): EntryListRow => {
       const p = probeByProvider[pid];
       const name = p ? p.providerName : String(providers[pid] ?? pid);
@@ -1571,8 +1422,6 @@ export const register = (ctx: $ui.Context) => {
               size: "sm",
               intent: "gray-subtle",
               loading: isPidScanning(pid),
-              // Disabled while ANOTHER scan is in flight (one at a time); this
-              // source's own run shows `loading` instead.
               disabled: busy && !isPidScanning(pid),
             }),
             { text: "Rescan this source" },
@@ -1583,9 +1432,8 @@ export const register = (ctx: $ui.Context) => {
               intent: "alert-subtle",
             }),
             items: (Object.keys(REASONS) as ExcludeReason[]).map((rk) =>
-              // Positional form with a badge — the object `{ item }` form renders
-              // as an empty-type component ("component type '' not found"). The
-              // badge intent matches the EXCLUDED row badge for the same reason.
+              // Positional form: the object `{ item }` form renders as an
+              // empty-type component ("component type '' not found").
               tray.dropdownMenuItem(
                 tray.badge(REASONS[rk].menu, { intent: reasonIntent(rk) }),
                 {
@@ -1600,8 +1448,7 @@ export const register = (ctx: $ui.Context) => {
       };
     };
 
-    // EXCLUDED row: name + why it was excluded (excluded sources aren't probed
-    // for chapters, so no status count / chapter) + Include.
+    // Excluded sources aren't probed, so no status count / chapter.
     const excludedRow = (pid: string): EntryListRow => {
       const p = probeByProvider[pid];
       const name = p ? p.providerName : String(providers[pid] ?? pid);
@@ -1622,10 +1469,6 @@ export const register = (ctx: $ui.Context) => {
       };
     };
 
-    // AVAILABLE = every non-excluded provider (shown "not scanned" until probed);
-    // EXCLUDED = the stored exclusion map. Probe data is looked up per provider.
-    // Highest chapter first (sources with the most/newest chapters lead;
-    // not-scanned sinks to the bottom), ties broken alphabetically.
     const latestOf = (pid: string) => probeByProvider[pid]?.latest ?? -1;
     const includedIds = Object.keys(providers)
       .filter((pid) => pid !== "local-manga" && excludedForManga[pid] == null)
@@ -1642,9 +1485,6 @@ export const register = (ctx: $ui.Context) => {
       .sort((a, b) =>
         String(providers[a] ?? a).localeCompare(String(providers[b] ?? b)),
       );
-    // Both groups are entry-list sections. AVAILABLE always renders (its empty
-    // state carries the "No sources" / "Scanning" caption); EXCLUDED only when
-    // there's at least one excluded source (null → joinDividers skips it).
     const availableSection = entryList(tray, {
       headerLabel: "AVAILABLE",
       rows: includedIds.map(availableRow),
@@ -1678,10 +1518,6 @@ export const register = (ctx: $ui.Context) => {
     return tray.stack(joinDividers(tray, blocks), { gap: 3 });
   }
 
-  // Tray-icon badge (visible on every screen without opening the tray): how many
-  // manga have new chapters — matches the "New chapters (N)" section count, and
-  // rises live as scanning flips rows to isNew. Tinted "info" while a scan runs,
-  // "success" when idle, cleared at 0.
   ctx.effect(() => {
     const newCount = results.get().filter((r) => r.isNew).length;
     if (scanning.get()) {
@@ -1693,12 +1529,9 @@ export const register = (ctx: $ui.Context) => {
     );
   }, [results, scanning]);
 
-  // What the floating panel shows: the global whole-list scan takes priority;
-  // otherwise a single per-manga scan ("Scan this manga") drives the same panel.
-  // scanProgress carries {done,total} per source but no title, so pull it from
-  // the detail title / the manga's row.
-  // `kind` disambiguates the panel's "x/y": a global scan counts MANGA across the
-  // reading list ("library"), a single per-manga scan counts SOURCES ("sources").
+  // `kind` tells the panel's "x/y" apart: a global scan counts MANGA, a
+  // per-manga scan counts SOURCES. scanProgress has no title, so it's pulled
+  // from the detail / the manga's row.
   const panelStatus = ctx.state<{
     done: number;
     total: number;
@@ -1734,10 +1567,6 @@ export const register = (ctx: $ui.Context) => {
     panelStatus.set(null);
   }, [scanStatus, scanProgress, detailTitle, detailCover, cancelRequested]);
 
-  // Floating scan panel (slot "fixed" → global, draggable) showing live "X/Y +
-  // current title + progress bar" on every screen. Only visible while a scan
-  // runs: the show/hide effect follows panelStatus, which channel.sync mirrors
-  // into the iframe.
   const scanPanel = ctx.newWebview({
     slot: "fixed",
     width: "320px",
@@ -1746,16 +1575,13 @@ export const register = (ctx: $ui.Context) => {
     window: { draggable: true, defaultPosition: "bottom-right" },
   });
   scanPanel.channel.sync("scan", panelStatus);
-  // Cancel button inside the floating panel — one flag covers every scan path:
-  // the global loop (runScan) and the per-manga loop (scanOneManga) break on it,
-  // and scanOneProvider drops its result. Only meaningful while a scan runs.
+  // One flag covers every scan path: runScan and scanOneManga break on it,
+  // scanOneProvider drops its result.
   scanPanel.channel.on("panel-cancel", () => {
     if (!scanning.get() && !individualScanRunning()) return;
     cancelRequested.set(true);
     status.set("Cancelling…");
   });
-  // Click the panel cover → jump to that manga. If already on its entry page,
-  // open the tray to its source detail; otherwise navigate to the entry.
   scanPanel.channel.on("panel-open", (mediaId: unknown) => {
     const id = Number(mediaId ?? 0);
     if (!Number.isFinite(id) || id <= 0) return;
@@ -1768,16 +1594,13 @@ export const register = (ctx: $ui.Context) => {
       }
       return;
     }
-    // Different manga → navigate to its entry. If the tray is already open, also
-    // switch it to that manga's detail so it doesn't keep showing the old view.
+    // Also switch an open tray so it doesn't keep showing the old manga.
     ctx.screen.navigateTo("/manga/entry", { id: String(id) });
     if (trayIsOpen) openDetail(id);
   });
   scanPanel.setContent(() => scanPanelHtml);
-  // Toggle show/hide ONLY on the visibility transition, not on every counter
-  // tick — calling show() each tick re-mounts the iframe (resetting it to the
-  // 0% initial HTML before channel.sync re-pushes the value), which is the 0→N
-  // flicker. The count itself flows to the already-mounted iframe via the sync.
+  // Only on the visibility transition: show() each tick re-mounts the iframe
+  // (reset to the 0% HTML before the sync re-pushes), the 0→N flicker.
   let panelVisible = false;
   ctx.effect(() => {
     const visible = panelStatus.get() != null;
@@ -1787,9 +1610,7 @@ export const register = (ctx: $ui.Context) => {
     else scanPanel.hide();
   }, [panelStatus]);
 
-  // Re-read progress from the collection and recompute each row's summary from
-  // cached probes (cheap, no provider fetch) so reading a chapter or toggling
-  // exclusions stays in sync between the detail view and the list / tray badge.
+  // Cached probes only, no provider fetch, so it's cheap on every tray open/back.
   async function refreshProgress() {
     let col: $app.Manga_Collection;
     try {
@@ -1859,20 +1680,15 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Shared DOM-injection harness (loop/duplicate guard, per-target lock,
-  // restartable observers, re-arm lifecycle). Decorations are registered further
-  // down; onNavigate re-arms it (SPA nav doesn't fire onMainTabReady).
+  // Re-armed from onNavigate: SPA nav doesn't fire onMainTabReady.
   const dm = createDomDecorator(ctx);
   const headerProgress = createHeaderProgressReader(ctx);
 
-  // Bounded concurrency for card decoration: fanning out ALL ~80 cards at once
-  // stampedes the denshi DOM bridge (silent read/append failures → blank cards);
-  // fully serial is reliable but slow. A small batch is the middle ground.
-  // ponytail: 8 is a guess — lower if cards still drop, raise if it's slow.
+  // All ~80 cards at once stampedes the denshi DOM bridge (silent read/append
+  // failures → blank cards); fully serial is slow. 8 is a guess: lower it if
+  // cards still drop, raise it if it's slow.
   const CARD_DECORATE_BATCH = 8;
 
-  // Opening the tray while on a manga entry page jumps to that manga's source
-  // detail; opening it anywhere else shows the list.
   ctx.screen.onNavigate((e) => {
     const isManga = String(e.pathname ?? "").includes("/manga/");
     const raw = isManga ? e.searchParams?.id : "";
@@ -1907,10 +1723,7 @@ export const register = (ctx: $ui.Context) => {
     })();
   });
 
-  // Native quick-access button on every manga entry page. Opens this manga's
-  // source detail in the tray (no DOM injection — seanime provides the button
-  // slot via ctx.action). Static 📚 label; the live per-manga status shows on
-  // the card badge and the "New on:" bar, so the button stays a plain opener.
+  // Static label: live status lives on the card badge and the "New on:" bar.
   const entryButton = ctx.action.newMangaPageButton({
     label: "📚",
     intent: "gray-subtle",
@@ -1923,7 +1736,6 @@ export const register = (ctx: $ui.Context) => {
       currentMediaId.set(id);
       openDetail(id);
     }
-    // tray.open() works whether or not the tray icon is pinned.
     try {
       tray.open();
     } catch {
@@ -1931,14 +1743,6 @@ export const register = (ctx: $ui.Context) => {
     }
   });
 
-  // §3: overlay a compact "+N" badge on scanned manga cards in the library grid.
-  // Pure DOM (seanime has no card-badge API). The badge lives in the top-left
-  // corner of the cover; each carries a data-msu-sig signature encoding its
-  // desired content, so a re-fire whose signature already matches does nothing
-  // (no mutation → no observer loop), while a scan/read that changes the numbers
-  // produces a new signature and re-decorates. Unread is computed from the
-  // card's own data-list-data progress, so reading a chapter updates the badge
-  // with no gap (seanime re-renders the card → observer re-fires → fresh number).
   const cardBadgeBgClass = (intent: $ui.BadgeComponentIntent): string => {
     switch (intent) {
       case "success":
@@ -1984,10 +1788,8 @@ export const register = (ctx: $ui.Context) => {
     };
   };
 
-  // §3: a "+N · M" badge on scanned manga cards in the library grid. Compute the
-  // desired content, then hand off to the shared harness (loop/duplicate guard,
-  // per-mediaId lock, denshi-safe query/append). Unread is derived from the
-  // card's OWN live progress so a read updates it with no gap.
+  // DOM-injected: seanime has no card-badge API. Unread uses the card's OWN live
+  // progress so a read updates the badge with no gap.
   const decorateCard = async (el: $ui.DOMElement) => {
     let attrsCache: ReturnType<typeof readCardAttrs> | null = null;
     const cardAttrs = () => {
@@ -2027,9 +1829,7 @@ export const register = (ctx: $ui.Context) => {
     });
   };
 
-  // Decorate cards in small bounded batches with a yield between each, so badges
-  // stream in progressively and the grid stays responsive instead of freezing on
-  // one big fan-out (which stampedes the denshi bridge and injects "de golpe").
+  // Yield between batches so the grid stays responsive while badges stream in.
   const decorateCards = async (els: $ui.DOMElement[]) => {
     for (let i = 0; i < els.length; i += CARD_DECORATE_BATCH) {
       await Promise.all(
@@ -2039,19 +1839,14 @@ export const register = (ctx: $ui.Context) => {
     }
   };
 
-  // §2: a "New on: {source} +N" bar in the chapter-list header of the entry page
-  // — ports the fork's data-chapter-list-unread-by-source to vanilla. Lists every
-  // non-excluded, matched source with unread chapters; the reader's currently
-  // selected source (data-selected-provider) is highlighted green, the rest blue.
-  // Informational only (a plugin can't flip the reader's Source dropdown).
-  // Progress is read live from the entry header, so reading a chapter updates the
-  // counts with no gap.
   const escHtml = (s: string) =>
     String(s)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/"/g, "&quot;");
 
+  // Informational only: a plugin can't flip the reader's Source dropdown.
+  // Progress is read live from the entry header, so a read updates the counts.
   const buildBarItems = async (container: $ui.DOMElement, mediaId: number) => {
     const selectedPid = await readSelectedProvider(ctx, container);
     let read = results.get().find((r) => r.mediaId === mediaId)?.read ?? 0;
@@ -2074,7 +1869,7 @@ export const register = (ctx: $ui.Context) => {
         name: String(providers[x.pid] ?? x.p.providerName ?? x.pid),
         unread: unreadChapters(read, x.p.latest),
         latest: x.p.latest,
-        // "" | "different" | "missing" — marks the chip when instances disagree.
+        // "" | "different" | "missing"
         warn: matchDivergence(matchesForManga[x.pid]).reason,
       }))
       .sort((a, b) => b.latest - a.latest || a.name.localeCompare(b.name));
@@ -2133,11 +1928,8 @@ export const register = (ctx: $ui.Context) => {
     });
   };
 
-  // Explicit query→decorate passes (run on arm + refresh) — cover elements
-  // already mounted before the observers ran; the sig guard keeps them idempotent.
-  // Coalesced: several triggers (grid observer, effect, arm) fire near-together;
-  // without this each ran a full concurrent sweep over the SAME ~80 cards, doubling
-  // the bridge load. Only one sweep runs at a time; a request mid-sweep re-runs once.
+  // Explicit passes cover cards mounted before the observers ran. Coalesced, or
+  // near-simultaneous triggers each sweep the SAME ~80 cards concurrently.
   let cardsSweeping = false;
   let cardsDirty = false;
   const redecorateCards = async () => {
@@ -2173,21 +1965,7 @@ export const register = (ctx: $ui.Context) => {
     }
   };
 
-  // Mirror seanime's own "Reload sources" flow. The header button only OPENS a
-  // confirm modal (and only refetches the reader's SELECTED source on confirm),
-  // so hook the modal's "Reload" button — firing on the actual confirmation, not
-  // on opening or cancelling — to also kick off a full MSU scan of THIS manga
-  // (every non-excluded source); the bar / card badges / detail refresh in one go.
-  // The modal is a radix portal at the document root, so it's observed separately
-  // (§ dm.observe [role=dialog]). Nothing in it carries a data-* of its own, so:
-  //   • gate on the title (.UI-Modal__title === "Reload sources") to skip the
-  //     Manual-match dialog and every other confirm modal;
-  //   • the confirm button is the FIRST <button> that isn't the close (X) — DOM
-  //     order is Reload, Cancel, then UI-Modal__close, so [0] is Reload.
-  // Stamp data-msu-reload-hooked so repeated observer fires within one open don't
-  // double-attach; each re-open is a fresh element (no attr) → re-hooked. query()
-  // [0], never the denshi-broken queryOne. ponytail: attribute guard only, no
-  // handle bookkeeping — the modal element is discarded on close.
+  // seanime's dialogs carry no data-* of their own, so they're told apart by title.
   const dialogTitle = async (dialog: $ui.DOMElement): Promise<string> => {
     const titleEl = (await dialog.query(".UI-Modal__title"))[0];
     return titleEl
@@ -2197,16 +1975,9 @@ export const register = (ctx: $ui.Context) => {
       : "";
   };
 
-  // Newer seanime dropped the entry-page "Reload sources" confirm modal for a
-  // "Refresh source" button placed directly in the chapter-list header, firing
-  // immediately with NO confirmation (unlike "Manual match", it has no
-  // aria-haspopup="dialog"). hookReloadModal (below) never fires anymore because
-  // that modal no longer mounts, so hook this button instead: it's a single-manga
-  // action, so kick off the full MSU scan of THIS manga right away — exactly what
-  // the old modal-confirm did. Match by text among the header's buttons ("Refresh
-  // source" vs "Manual match"); stamp data-msu-refresh-source-hooked so repeated
-  // observer fires within one mount don't double-attach (a re-mounted header loses
-  // the attr → re-hooked). query()[0], never the denshi-broken queryOne.
+  // Newer seanime: a "Refresh source" header button that fires at once with no
+  // confirm modal, so it starts the MSU scan of THIS manga directly. The attr
+  // stamp stops re-fires double-attaching; a re-mounted header is re-hooked.
   const hookRefreshSourceButton = async (container: $ui.DOMElement) => {
     if (!currentMediaId.get()) return;
     let buttons: $ui.DOMElement[] = [];
@@ -2240,10 +2011,13 @@ export const register = (ctx: $ui.Context) => {
     }
   };
 
+  // Older seanime: the header button only OPENS a "Reload sources" confirm modal
+  // (which refetches just the SELECTED source), so hook its confirm button.
   const hookReloadModal = async (dialog: $ui.DOMElement) => {
     if (!currentMediaId.get()) return;
     try {
       if ((await dialogTitle(dialog)) !== "reload sources") return;
+      // DOM order is Reload, Cancel, close (X).
       const btn = (await dialog.query("button:not(.UI-Modal__close)"))[0];
       if (!btn) return;
       if (await btn.hasAttribute("data-msu-reload-hooked")) return;
@@ -2275,13 +2049,11 @@ export const register = (ctx: $ui.Context) => {
       const provider = await readSelectedProvider(ctx);
       if (!provider) return;
 
-      // Record the mapping the moment the panel shows its state ("Current
-      // mapping: …" or "No manual match") — NOT only when it changes — so an
-      // already-matched manga is captured on open. resolveMatchAction is
-      // idempotent, so re-observing the same state writes nothing.
+      // Recorded on every observed state, not only on change, so an
+      // already-matched manga is captured on open (resolveMatchAction is
+      // idempotent). Each instance owns its own leaf.
       const now = Date.now();
       const matches = getMatches();
-      // Compare against THIS instance's own leaf; each instance owns its slot.
       const action = resolveMatchAction(
         sig,
         matches[String(mediaId)]?.[provider]?.[myInstanceId],
@@ -2305,8 +2077,7 @@ export const register = (ctx: $ui.Context) => {
         livePush(["matches"]);
       }
 
-      // Rescan the provider only when the mapping actually CHANGED (expensive) —
-      // this keeps its own change guard, separate from the recording above.
+      // The rescan is expensive: only when the mapping actually CHANGED.
       const prev = lastMappingSigByMedia[mediaId];
       lastMappingSigByMedia[mediaId] = sig;
       if (prev === undefined || prev === sig) return;
@@ -2320,14 +2091,10 @@ export const register = (ctx: $ui.Context) => {
     }
   };
 
-  // The library whole-list refresh (the "Refresh" button + "Refresh sources"
-  // menu item) now just opens seanime's "Refresh manga sources" modal. An
-  // injected ctx.dom listener CANNOT cancel seanime's own "Start refresh"
-  // handler — the event is serialized to the plugin runtime long after React
-  // ran — so MSU can't piggy-back on that button; it injects its own card into
-  // the modal body instead. Idle-only: gated on the RadioGroup, which mounts
-  // only in the mode-select state, so once the job runs there's no group and
-  // sig "busy" parks a hidden marker.
+  // A ctx.dom listener can't cancel seanime's own "Start refresh" handler (the
+  // event reaches the plugin long after React ran), so MSU injects its own card
+  // into the "Refresh manga sources" modal instead. The RadioGroup mounts only
+  // in the idle mode-select state, so a running job parks a hidden marker.
   // Function replacers so a `$` in the value isn't read as a `$&` pattern.
   const MSU_CARD_HTML = refreshCardHtml
     .replace("__MANIFEST_ICON__", () => escHtml(String(__MANIFEST_ICON__)))
@@ -2370,11 +2137,8 @@ export const register = (ctx: $ui.Context) => {
     });
   };
 
-  // In-place read reactivity: reading a chapter changes the entry header's
-  // progress number with no navigation / scan / state change. Push that fresh
-  // progress into `results` so EVERYTHING that reads from state reacts — the
-  // native [MSU] button, the tray detail, the list, and (via the effect) the
-  // card badges + bar — not just the observed DOM.
+  // A read changes the header's progress with no nav/scan/state change; push it
+  // into `results` so everything rendering from state reacts, not just the DOM.
   const applyProgressFromDom = async (badgeEl?: $ui.DOMElement) => {
     const id = currentMediaId.get();
     if (!id) return;
@@ -2388,16 +2152,13 @@ export const register = (ctx: $ui.Context) => {
     if (probes && Object.keys(probes).length) {
       syncRow(id, buildResult(id, cur, read, gap, probes));
     } else {
-      // No probes cached — just move progress + reclassify from stored latest.
       const kind = classify(read, cur.latest, cur.sources, false, gap);
       syncRow(id, { ...cur, read, kind });
     }
   };
 
-  // Wire the decorations into the harness. Cards: observe the stable grid (bulk
-  // add/remove) AND individual cards (in-place virtualization windowing). Bar:
-  // observe the chapter-list container; the progress badge drives in-place read
-  // reactivity. Explicit passes cover already-mounted nodes.
+  // Cards: observe the grid (bulk add/remove) AND each card (the virtualized
+  // grid reuses card elements in place).
   dm.observe(
     "[data-media-card-grid], [data-media-card-lazy-grid]",
     () => void redecorateCards(),
@@ -2420,8 +2181,7 @@ export const register = (ctx: $ui.Context) => {
     },
     { withInnerHTML: true },
   );
-  // The "Reload sources" confirm modal mounts as a document-root portal, so it's
-  // observed on its own (not under the chapter-list container).
+  // Dialogs are document-root radix portals, so they're observed on their own.
   dm.observe(
     "[role='dialog']",
     (els) => {
@@ -2452,10 +2212,8 @@ export const register = (ctx: $ui.Context) => {
     dm.refresh();
   }, [results, probeCache, scanProgress, currentMediaId]);
 
-  // Confirm-before-global-scan view. A state-driven swap of the whole tray
-  // content (like the reference extension's overlay) instead of a native
-  // tray.modal — a controlled tray.modal didn't reliably close on Cancel/confirm,
-  // whereas a plain state toggle + re-render always does.
+  // A state-driven view swap, not tray.modal: a controlled tray.modal didn't
+  // reliably close on Cancel/confirm.
   function renderGlobalConfirm(kind: ConfirmKind): unknown {
     const cfg = CONFIRM[kind];
     const head = trayHeader(tray, {
@@ -2516,10 +2274,8 @@ export const register = (ctx: $ui.Context) => {
             }),
           ]
         : [
-            // Opens the confirm view (msu-scan → requestConfirm). Kept
-            // ENABLED even while a per-manga scan runs so the click registers and
-            // rejectIfBusy can toast "a scan is already running" instead of the
-            // button silently doing nothing.
+            // Stays enabled during a per-manga scan so rejectIfBusy can toast
+            // instead of the click silently doing nothing.
             tray.button("↻ Scan", {
               onClick: "msu-scan",
               size: "sm",

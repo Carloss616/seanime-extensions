@@ -183,14 +183,12 @@ describe("per-file serialize / parse", () => {
       },
     };
     const parsed = JSON.parse(wireMapsToFiles(maps)[SYNC_FILE_DIGEST]);
-    // `read` (reading progress) is NOT on the wire — re-read locally per instance.
     expect(Object.keys(parsed["1"]).sort()).toEqual([
       "cover",
       "title",
       "updatedAt",
     ]);
-    // Two instances with different provider sets AND different reading progress
-    // serialize the SAME bytes (read is off the wire, so a read never churns).
+    // Different provider sets and progress must serialize the same bytes.
     const other: WireMaps = {
       ...emptyLocalMaps(),
       digest: {
@@ -279,7 +277,7 @@ describe("toWireMaps / localizeWireMaps / mergeLocalBack", () => {
       pins: {
         "12345": { p: { updatedAt: 1 } }, // native
         [String(csMediaId)]: { p: { updatedAt: 1 } }, // translatable
-        [String(encodeMediaId(7, 99))]: { p: { updatedAt: 1 } }, // no ref → dropped
+        [String(encodeMediaId(7, 99))]: { p: { updatedAt: 1 } }, // no ref
       },
     };
     const { maps, dropped } = toWireMaps(local, sources);
@@ -363,7 +361,6 @@ function scriptedClient(scripts: Record<string, () => unknown>) {
   return { client: new GistClient("tok", fn), calls };
 }
 
-// Build the GitHub gist GET response (files → { content }) from a file map.
 function gistFilesResponse(files: Record<string, string>) {
   const out: Record<string, { content: string }> = {};
   for (const [name, content] of Object.entries(files)) out[name] = { content };
@@ -417,7 +414,6 @@ describe("ensureGist", () => {
     expect(stored).toBe("new");
     const post = calls.find((c) => c.method === "POST");
     const body = JSON.parse(post?.body ?? "{}");
-    // Only the head (digest) file is seeded on create.
     expect(Object.keys(body.files)).toEqual([SYNC_FILE_DIGEST]);
   });
 });
@@ -443,9 +439,7 @@ describe("syncMsu round-trip (multi-file)", () => {
       log,
     });
     expect(res.pushed).toBe(true);
-    // Both records present after merge, localized back to mediaId keys.
     expect(Object.keys(res.writeBack.pins).sort()).toEqual(["111", "222"]);
-    // Only the pins file changed → only it is PATCHed.
     const patch = calls.find((c) => c.method === "PATCH");
     expect(Object.keys(JSON.parse(patch?.body ?? "{}").files)).toEqual([
       SYNC_FILE_PINS,
@@ -494,7 +488,7 @@ describe("omitCells / reinjectCells", () => {
 
   test("reinjectCells restores omitted cells from the source, overwriting", () => {
     const merged = {
-      "1": { asura: { latest: 50 }, comick: { latest: 5 } }, // asura came back wrong
+      "1": { asura: { latest: 50 }, comick: { latest: 5 } }, // asura wrong
       "2": { mangadex: { latest: 9 } },
     };
     expect(reinjectCells(merged, map, pairs)["1"].asura).toEqual({

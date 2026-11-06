@@ -6,14 +6,8 @@ import {
   serializeProgress,
 } from "./progress.ts";
 
-// The mediaId codec (decodeLocalId/encodeMediaId/…) is tested in
-// src/_utils/custom-source-id.test.ts.
-
 const EMPTY_DOC = { version: 1, updatedAt: 0, manga: {}, anime: {} };
 
-// parseProgress takes a Console for warnings (version mismatch, missing
-// updatedAt). These tests assert on parse output, not logging, so route it to
-// a silent stub to keep test output clean.
 const log = {
   log() {},
   info() {},
@@ -118,9 +112,6 @@ describe("parseProgress", () => {
   });
 
   test("legacy scoreRaw=0 is un-rated — dropped, not migrated to score:0", () => {
-    // AniList uses 0 to mean "un-rated" and omits score from listData. A legacy
-    // entry that stored `scoreRaw: 0` must NOT resurface as `score: 0` — that
-    // leaks a phantom rating into the gist on the next push.
     const out = parseProgress(
       {
         version: 1,
@@ -232,10 +223,6 @@ describe("serializeProgress", () => {
   });
 
   test("output is byte-stable across key-order permutations", () => {
-    // Same values, deliberately distinct insertion order — must produce
-    // byte-identical JSON. Reproduces the symptom of $storage's Go-map
-    // round-trip producing a different key order each time, which caused
-    // every push to create a new gist revision.
     const a: LocalProgress = {
       version: 1,
       updatedAt: 100,
@@ -269,7 +256,6 @@ describe("serializeProgress", () => {
       anime: {},
     };
     const s = serializeProgress(doc);
-    // "1" comes before "2" which comes before "10" by NUMERIC sort
     const i1 = s.indexOf('"1":');
     const i2 = s.indexOf('"2":');
     const i10 = s.indexOf('"10":');
@@ -278,9 +264,6 @@ describe("serializeProgress", () => {
   });
 
   test("omits un-rated score (0) — AniList treats 0 as un-rated/absent", () => {
-    // Regression: a chapter-mark push wrote `+ "score": 0` onto entries that
-    // weren't part of the event (they carried an un-rated 0 in $storage), since
-    // serializeProgress copied the key verbatim. score=0 must serialize as absent.
     const doc: LocalProgress = {
       version: 1,
       updatedAt: 0,
@@ -293,8 +276,6 @@ describe("serializeProgress", () => {
   });
 
   test("omits null fields rehydrated from $storage's undefined→null trip", () => {
-    // $storage round-trips undefined object fields to JSON null; JSON.stringify
-    // keeps null, so without stripping they'd leak into the gist as `null`.
     const doc = {
       version: 1,
       updatedAt: 0,
@@ -404,7 +385,6 @@ describe("progressMangaEquals", () => {
     const b = {
       "1": { status: "CURRENT", updatedAt: 100, progress: 165, score: 0 },
     } as Record<string, MangaProgressEntry>;
-    // key order differs but values match
     expect(progressMangaEquals(a, b)).toBe(true);
   });
 

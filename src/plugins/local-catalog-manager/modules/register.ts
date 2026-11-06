@@ -71,9 +71,6 @@ import { oauthToken, patToken } from "../utils/token";
 import type { sharedLib } from "./shared-lib";
 
 export const register = (ctx: $ui.Context) => {
-  // Helpers (incl. the custom-source mediaId codec — see CLAUDE.md
-  // "Custom-source mediaId encoding") come via $shared so the single
-  // canonical implementation is re-evaluated into this UI runtime.
   const {
     createLogger,
     GistClient,
@@ -104,8 +101,7 @@ export const register = (ctx: $ui.Context) => {
   } = $shared.use<ReturnType<typeof sharedLib>>(SHARED_LIB_NAME);
   const log = createLogger();
 
-  // TEMPORARY (see utils/migrate.ts): carry v2.2's lcm_ keys forward. First
-  // thing, before any $storage read below.
+  // TEMPORARY (see utils/migrate.ts): must run before any $storage read.
   migrateStorageKeys();
 
   const tray = ctx.newTray({ iconUrl: __MANIFEST_ICON__, withContent: true });
@@ -217,8 +213,6 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Reload = fetch remote, merge with local (local wins ties), push merged
-  // back so both sides converge. Idempotent.
   async function reloadCatalog() {
     const gistId = effectiveGistId();
     if (!hasToken() || !gistId) {
@@ -237,9 +231,8 @@ export const register = (ctx: $ui.Context) => {
         const remote = parseCatalog(content, log).manga;
         const now = Date.now();
         const merged = mergeCatalog(entries.get(), remote);
-        // Push only when the merge actually changed the remote content.
-        // Otherwise we'd write a noise revision differing solely in the
-        // envelope updatedAt — what autoSync produced on every tick.
+        // Push only on a real change, or every autoSync tick writes a noise
+        // revision differing only in the envelope updatedAt.
         if (catalogsEqual(merged, remote)) {
           // Keep local in sync with remote without bumping K_UPDATED_AT, so the
           // next manual push doesn't re-serialize a newer date for free.
@@ -261,12 +254,9 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Wrap $anilist.updateEntry with a per-mediaId skip flag so the update
-  // doesn't echo back through our own pre/post-update hooks. Without it, each
-  // remote-applied entry re-triggered the hooks, which ran an out-of-band
-  // pushProgress racing the surrounding sync's updateGistFile — the two then
-  // disagreed on updatedAt, so the next pull saw "remote ahead", re-applied,
-  // and re-fired the "Synced N progress updates" toast every time.
+  // Per-mediaId skip flag so this update doesn't echo through our own pre/post
+  // hooks: the echo's out-of-band pushProgress raced the sync's updateGistFile,
+  // so every pull saw "remote ahead" and re-fired the progress toast.
   const applyEntryViaSeanime = (
     mediaId: number,
     status: $app.AL_MediaListStatus | undefined,
@@ -324,18 +314,14 @@ export const register = (ctx: $ui.Context) => {
     return { applied: result.applied, skipped: result.skipped };
   }
 
-  // Silent background sync for event-triggered pulls. Toasts only when
-  // something actually changed (never on no-op), and a soft cooldown prevents
-  // spamming the network when multiple events fire in close succession (e.g.
-  // tray.onOpen + navigate both fire within ~1s).
+  // Cooldown: tray.onOpen + navigate both fire within ~1s.
   let lastSilentSyncAt = 0;
   async function pullProgressSilent(reason: string): Promise<void> {
     const gistId = effectiveGistId();
     if (!hasToken() || !gistId) return;
-    // Don't fight catalog drift — user needs to resolve that first.
+    // The user must resolve catalog drift first.
     if (pendingDrift.get()) return;
-    // runBusy would race against the user clicking a button — instead skip
-    // when anything else is in flight (the next event will retry).
+    // Skip, not runBusy (it would race a click); the next event retries.
     if (busyAction.get()) return;
     const nowMs = Date.now();
     if (nowMs - lastSilentSyncAt < SILENT_SYNC_COOLDOWN_MS) return;
@@ -363,11 +349,8 @@ export const register = (ctx: $ui.Context) => {
       ctx.toast.error("Reading progress sync requires Gist mode");
       return;
     }
-    // Catalog drift still blocks — a real conflict the user must resolve.
-    // Progress drift does NOT block: clicking Reload is implicit consent
-    // to the LWW merge, so we silently absorb a pending progress drift and
-    // continue. This keeps cross-device sync fluid (the per-entry updatedAt
-    // already prevents data loss).
+    // Only catalog drift blocks: Reload is implicit consent to the per-entry
+    // LWW progress merge, which can't lose data.
     if (pendingDrift.get()) {
       ctx.toast.warning("Resolve catalog drift first (see banner at top)");
       return;
@@ -469,11 +452,8 @@ export const register = (ctx: $ui.Context) => {
           );
           return;
         }
-        // If the manga isn't in the user's list yet, addMediaToCollection
-        // creates it as PLANNING — then updateEntry overwrites with the
-        // local progress values (status/score/progress). One-shot
-        // "add-to-list + apply" instead of forcing the user to do both
-        // manually from the manga page.
+        // updateEntry is a silent no-op for a mediaId not in the list: add it first
+        // (as PLANNING), then updateEntry overwrites status/score/progress.
         const inCollection = mediaIdLookup.get()?.has(localId) ?? false;
         if (!inCollection) {
           $anilist.addMediaToCollection([mediaId]);
@@ -486,10 +466,7 @@ export const register = (ctx: $ui.Context) => {
           undefined,
           undefined,
         );
-        // Refresh seanime's in-process anilist collection cache so getCollection
-        // sees the new entry / progress immediately. Required by the docs after
-        // any updateEntry / addMediaToCollection call. Also invalidates the
-        // client-side React Query caches so the frontend refetches.
+        // The docs require this after updateEntry / addMediaToCollection.
         try {
           $anilist.refreshMangaCollection();
         } catch (e) {
@@ -501,15 +478,12 @@ export const register = (ctx: $ui.Context) => {
             ? `Applied progress for #${localId} to seanime`
             : `Added #${localId} to seanime + applied progress`,
         );
-        // Refresh both lookups so the just-applied state hides the push button
-        // (no stale "drift detected" badge right after a successful push).
-        // goja's Promise interop accepts `await` on getCollection's return
-        // but does NOT expose `.then` on it — keep this inline with await.
+        // Refresh so the push button hides right after a successful push.
         try {
           const fresh = await ctx.manga.getCollection();
           refreshLookupsFromCollection(fresh);
         } catch (_) {
-          // best-effort refresh, ignore failure
+          // best-effort
         }
       } catch (e) {
         ctx.toast.error(`Apply failed: ${(e as Error).message}`);
@@ -517,10 +491,8 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Navigate the seanime UI to the manga entry page for this catalog entry.
-  // Uses resolveMediaId so the link works even for entries the user hasn't
-  // added to their list yet — the encoded mediaId is enough; seanime's
-  // /manga/entry page renders straight from the custom-source.
+  // Works for entries not in the user's list too: seanime renders /manga/entry
+  // straight from the custom-source given the encoded mediaId.
   async function navigateToMangaEntry(localId: number) {
     await runBusy(`open-manga-${localId}`, async () => {
       try {
@@ -594,19 +566,12 @@ export const register = (ctx: $ui.Context) => {
     meanScore: fMeanScore,
   };
 
-  // Armed catalog-entry id for the two-click entry-delete confirmation (0 =
-  // none). First ⛔ click arms + warns (progress is lost too); second deletes.
+  // 0 = none. Two-click delete: the first click arms + warns progress is lost.
   const deleteArmedId = ctx.state<number>(0);
 
-  // Which gist-binding prompt is open below the header. Empty = none (the
-  // binding actions live in the header ⋮ menu). "link" reveals the paste-gist
-  // input (can't live inside a dropdown), "delete" the irreversible-confirm
-  // banner. The menu items open these; a Cancel / the action itself closes it.
+  // Inline prompt for a ⋮ menu item whose UI can't live inside a dropdown.
   const bindingPrompt = ctx.state<"" | "link" | "delete">("");
 
-  // Local-only mode: whether the "can't sync directly" limitation + JSON output
-  // blocks are expanded. Own toggle (⚠️ header button) since it reveals CONTENT,
-  // not actions — unlike Gist mode's ⋮ actions menu.
   const localInfoExpanded = ctx.state<boolean>(false);
 
   const orphansExpanded = ctx.state<boolean>(false);
@@ -614,24 +579,16 @@ export const register = (ctx: $ui.Context) => {
   const catalogJsonExpanded = ctx.state<boolean>(false);
   const progressJsonExpanded = ctx.state<boolean>(false);
 
-  // localId → seanime mediaId cache, refreshed on tray.onOpen so renders/nav
-  // skip the per-click getCollection() cost. Falls back to a fresh lookup at
-  // click time when stale or missing.
+  // Refreshed on tray.onOpen; clicks fall back to a fresh lookup when stale.
   const mediaIdLookup = ctx.state<Map<number, number> | null>(null);
 
-  // localId → seanime's tracked listData for entries in the user's collection.
-  // Gates the per-row "📤 push" button: shown only when local progress drifts
-  // from seanime's tracked state (or the entry isn't in the list yet), never
-  // for already-in-sync rows where pushing is a no-op.
+  // Gates the per-row 📤 push button: shown only when local progress drifts.
   const seanimeListDataLookup = ctx.state<Map<number, SeanimeListData> | null>(
     null,
   );
 
-  // Single-pass rebuild of both lookups from a freshly fetched collection.
-  // Prefers the cached extId for identifying our entries (works even when
-  // seanime ships entries without the wrapped siteUrl, which was the cause
-  // of the perpetual "📤 push" button on already-synced rows). Falls back
-  // to the siteUrl-prefix check when extId hasn't been discovered yet.
+  // Prefers the cached extId: seanime can ship entries without the wrapped
+  // siteUrl (a perpetual 📤 on synced rows). The siteUrl prefix is the fallback.
   function refreshLookupsFromCollection(collection: $app.Manga_Collection) {
     const extId = $storage.get<number>(K_EXT_ID) ?? undefined;
     mediaIdLookup.set(
@@ -661,12 +618,8 @@ export const register = (ctx: $ui.Context) => {
   const entrySearch = ctx.state<string>("");
   const fEntrySearch = ctx.fieldRef<string>("");
 
-  // Drift detection state. Two flavors that can occur independently after
-  // linking an existing gist with non-trivial data on both sides:
-  //   - pendingDrift          → catalog disagreement (CatalogEntry[])
-  //   - pendingProgressDrift  → reading-progress disagreement (ProgressDoc)
-  // Until resolved (merge / local-wins / remote-wins / cancel), all sync ops
-  // are blocked to avoid clobber.
+  // Two independent drifts after linking a gist with data on both sides.
+  // Until resolved, all sync ops are blocked to avoid clobbering.
   const pendingDrift = ctx.state<{
     local: MangaCatalogEntry[];
     remote: MangaCatalogEntry[];
@@ -675,16 +628,12 @@ export const register = (ctx: $ui.Context) => {
     local: LocalProgress;
     remote: LocalProgress;
   } | null>(null);
-  // "Has any drift" — used everywhere we gate sync ops. The hooks read
-  // K_SYNC_PAUSED for the same effect (cross-runtime), but in-tray code uses
-  // this helper to also check the runtime states (in case storage hasn't
-  // been written yet on the very first drift transition).
+  // Also reads runtime state: K_SYNC_PAUSED (what the hooks read) may not be
+  // written yet on the first drift transition.
   const hasDrift = () =>
     pendingDrift.get() !== null || pendingProgressDrift.get() !== null;
 
-  // Recompute K_SYNC_PAUSED from the persisted drift remotes. Called from
-  // both pauseSync (catalog) and pauseProgressSync (progress) so the flag
-  // stays correct when only one of two drifts resolves.
+  // Shared by both pause fns so the flag stays right when only one resolves.
   const recomputeSyncPause = () => {
     const anyDrift =
       $storage.has(K_DRIFT_REMOTE) || $storage.has(K_PROGRESS_DRIFT_REMOTE);
@@ -692,20 +641,14 @@ export const register = (ctx: $ui.Context) => {
       $storage.set(K_SYNC_PAUSED, true);
     } else {
       $storage.remove(K_SYNC_PAUSED);
-      // Clear the "drift toast notified" flag so the next drift session
-      // gets one fresh notification.
+      // So the next drift session gets one fresh toast.
       $store.remove(STORE_DRIFT_NOTIFIED);
     }
   };
 
-  // Persist/clear the CATALOG drift state in $storage so it survives plugin
-  // restart (pendingDrift itself is ctx.state — runtime-only).
-  // pauseSync(remote, opts):
-  //   remote = an array (possibly empty) → drift is active. Hooks fall back
-  //            to local-only writes. UI shows drift banner.
-  //   remote = null                       → clear drift state.
-  // freshGist flag is recorded so cancelDriftLink can also delete the gist
-  // we just created (if applicable).
+  // Persists catalog drift across restarts (pendingDrift is runtime-only).
+  // remote: an array (maybe empty) = active, hooks go local-only; null = clear.
+  // freshGist lets cancelDriftLink also delete a gist we just created.
   const pauseSync = (
     remote: MangaCatalogEntry[] | null,
     opts: { freshGist?: boolean } = {},
@@ -720,7 +663,6 @@ export const register = (ctx: $ui.Context) => {
     recomputeSyncPause();
   };
 
-  // Sibling of pauseSync for PROGRESS drift. Same persistence contract.
   const pauseProgressSync = (remote: LocalProgress | null) => {
     if (remote !== null) {
       $storage.set(K_PROGRESS_DRIFT_REMOTE, remote);
@@ -730,16 +672,12 @@ export const register = (ctx: $ui.Context) => {
     recomputeSyncPause();
   };
 
-  // On (re)load: restore drift state if it was active before a restart.
-  // We check K_DRIFT_REMOTE / K_PROGRESS_DRIFT_REMOTE directly (the source
-  // of truth) rather than K_SYNC_PAUSED, so the two drift kinds can be
-  // restored independently.
+  // Restore from the drift remotes, not K_SYNC_PAUSED, so each kind restores
+  // independently.
   if ($storage.has(K_DRIFT_REMOTE)) {
     const persistedDriftRemote =
       $storage.get<MangaCatalogEntry[]>(K_DRIFT_REMOTE) ?? [];
-    // Self-heal: a persisted drift whose remote now equals local is no longer
-    // a conflict (resolved to the same data, or a spurious "both non-empty"
-    // flag). Clear it + unpause instead of restoring a dead drift.
+    // Self-heal: a persisted drift whose remote now equals local is dead.
     if (catalogsEqual(entries.get(), persistedDriftRemote)) {
       pauseSync(null);
     } else {
@@ -751,8 +689,7 @@ export const register = (ctx: $ui.Context) => {
       K_PROGRESS_DRIFT_REMOTE,
     );
     if (persistedProgressRemote) {
-      // Self-heal (mirror of the catalog path): a persisted progress drift that
-      // no longer diverges from local is dead — clear it instead of restoring.
+      // Self-heal, as for catalog drift above.
       const pd = diffProgress(progress.get(), persistedProgressRemote);
       if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
         pauseProgressSync(null);
@@ -765,15 +702,12 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Tag of the currently-running async action ("" when idle). Buttons match
-  // their tag to swap to a loading label; a second click while busy short-
-  // circuits so we don't queue duplicate ops.
+  // "" when idle. A click while busy short-circuits, so ops never queue.
   const busyAction = ctx.state<string>("");
   const connecting = ctx.state<boolean>(false);
   const deviceStart = ctx.state<$gh.Login.DeviceCode | null>(null);
-  // Reactive mirror of the device-flow token: $storage reads aren't reactive,
-  // so connect/disconnect update this state to re-render the tray. $storage
-  // stays authoritative for the hooks (separate runtimes) — both are written.
+  // $storage isn't reactive, so this mirror drives the re-render; $storage
+  // stays authoritative for the hooks (separate runtimes). Write both.
   const oauthTok = ctx.state<string>(oauthToken());
   const runBusy = async (tag: string, fn: () => Promise<void>) => {
     if (busyAction.get()) {
@@ -788,17 +722,12 @@ export const register = (ctx: $ui.Context) => {
     }
   };
 
-  // Effective token: reactive device-flow OAuth mirror wins, else the PAT
-  // config field. Reads oauthTok (state) so the render reacts to connect/
-  // disconnect; equivalent to utils/token.ts's syncToken() the hooks use.
+  // Reactive twin of utils/token.ts syncToken(), which the hooks use.
   const effToken = () => oauthTok.get() || patToken();
   const hasToken = () => effToken().length > 0;
   const client = () => new GistClient(effToken(), (u, i) => ctx.fetch(u, i));
 
-  // MIGRATION (one-shot): legacy `gistUrl` userConfig field is gone from the
-  // manifest. Existing installs may still have a value set; copy the parsed
-  // id into $storage so the modern code path picks it up. New installs hit
-  // the empty branch and stay there.
+  // One-shot migration: the legacy gistUrl config field left the manifest.
   const legacyGistUrl = ($getUserPreference("gistUrl") ?? "").trim();
   if (legacyGistUrl && !$storage.get<string>(K_GIST_ID)) {
     const parsed = parseGistId(legacyGistUrl);
@@ -809,11 +738,8 @@ export const register = (ctx: $ui.Context) => {
   }
   const effectiveGistId = (): string => $storage.get<string>(K_GIST_ID) ?? "";
 
-  // GitHub OAuth Device Flow. The HTTP POSTs live in DeviceFlowClient; this
-  // owns the poll cadence + UI state.
-  // ponytail: the poll loop BLOCKS the UI runtime via $sleep between polls
-  // (there is no setTimeout). Bounded by expires_in so it can't hang forever —
-  // acceptable for a user-initiated one-time connect.
+  // The poll loop blocks the UI runtime via $sleep (no setTimeout); bounded by
+  // expires_in, fine for a one-time user-initiated connect.
   async function connectGitHub(): Promise<void> {
     if (connecting.get()) return;
     connecting.set(true);
@@ -848,25 +774,21 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Reset the armed "Delete remotely" state. Called from every other event
-  // handler so accidental arms don't linger.
+  // Every other handler calls this so a stray arm doesn't linger.
   const disarmDelete = () => {
     if (bindingPrompt.get() === "delete") bindingPrompt.set("");
     if (deleteArmedId.get() !== 0) deleteArmedId.set(0);
   };
 
-  // Wipe all gist-related local state (cache + binding). Used by both
-  // unlinkGist and the post-delete cleanup. Catalog + progress are LOCAL data,
-  // not gist-derived — both survive an unlink or remote delete so the user
-  // can re-link to a different gist later without losing their work.
+  // Catalog + progress are local data and survive, so the user can re-link
+  // another gist without losing work.
   const clearGistLocalState = () => {
     $storage.remove(K_GIST_ID);
     $storage.remove(K_OWNER);
     $storage.remove(K_RAW_URL);
     rawUrl.set("");
-    // Any pending drift was against the gist we're now forgetting (unlink /
-    // remote-delete) — clear both kinds + unpause so their banners don't linger
-    // after the binding is gone (they'd otherwise stay until resolved).
+    // Any pending drift was against the forgotten gist; clear it or its
+    // banners linger.
     pendingDrift.set(null);
     pauseSync(null);
     pendingProgressDrift.set(null);
@@ -898,10 +820,8 @@ export const register = (ctx: $ui.Context) => {
         $storage.set(K_RAW_URL, info.rawUrl);
         rawUrl.set(info.rawUrl);
         if (localEntries.length > 0) {
-          // Local data exists — the new gist is empty, so the next push would
-          // overwrite that emptiness onto remote. Surface the drift UI so the
-          // user picks explicitly (and flag the gist as 'fresh' so Cancel can
-          // delete the empty orphan from GitHub).
+          // The new gist is empty but local isn't: surface drift so the user picks,
+          // flagged fresh so Cancel deletes the empty gist.
           pendingDrift.set({ local: localEntries, remote: [] });
           pauseSync([], { freshGist: true });
           ctx.toast.warning(
@@ -933,9 +853,7 @@ export const register = (ctx: $ui.Context) => {
       return;
     }
     await runBusy("link-gist", async () => {
-      // Fetch remote to detect drift vs local. We bind the gist BEFORE the
-      // fetch so users can see "linked" state even if the fetch errors;
-      // they can then use Pull / Unlink as appropriate.
+      // Bind before fetching so the gist shows as linked even if the fetch fails.
       $storage.set(K_GIST_ID, parsed);
       $storage.set(K_OWNER, "");
       $storage.set(K_RAW_URL, "");
@@ -945,10 +863,7 @@ export const register = (ctx: $ui.Context) => {
 
       let remote: MangaCatalogEntry[] = [];
       try {
-        // getGistFileWithInfo returns owner + computed raw URL in the same
-        // GET we'd already be making — persist them so "Show raw catalog
-        // URL" works right away (the empty K_RAW_URL from the pre-fetch bind
-        // was the cause of "Raw URL not stored yet" after every link).
+        // Persist owner + raw URL now so "Show raw catalog URL" works right away.
         const info = await client().getGistFileWithInfo(
           parsed,
           CATALOG_FILENAME,
@@ -965,13 +880,11 @@ export const register = (ctx: $ui.Context) => {
       }
 
       const local = entries.get();
-      // Both empty → trivial silent link. Still pull progress in case there's
-      // remote reading-progress from a previous catalog state.
+      // Still pull progress: remote may hold it from an earlier catalog.
       if (remote.length === 0 && local.length === 0) {
         await syncProgressOnLink(parsed, "both empty");
         return;
       }
-      // Local empty + remote has entries → auto-pull (no data lost).
       if (local.length === 0) {
         persistLocal(remote, Date.now());
         await syncProgressOnLink(
@@ -980,18 +893,14 @@ export const register = (ctx: $ui.Context) => {
         );
         return;
       }
-      // Both sides hold the same data → nothing to resolve. Flagging drift
-      // here is the bug where re-linking a clean gist paused sync forever.
+      // Same data on both sides: flagging drift here would pause sync forever.
       if (catalogsEqual(local, remote)) {
         await syncProgressOnLink(parsed, `in sync — ${ent(local.length)}`);
         return;
       }
-      // Any other state (both have, OR local-has + remote-empty) is a real
-      // mismatch — pushing/pulling would be destructive in one direction.
-      // Surface the drift UI so the user picks explicitly + pause sync so
-      // hooks don't clobber remote with local updates in the meantime.
-      // Progress sync is DEFERRED until drift resolves: applyRemote uses the
-      // catalog→mediaId lookup, which is unstable while drift is pending.
+      // Otherwise a push or pull would be destructive one way: surface drift and
+      // pause the hooks. Progress sync waits too — applyRemote needs the catalog →
+      // mediaId lookup, which is unstable while drift is pending.
       pendingDrift.set({ local, remote });
       pauseSync(remote);
       ctx.toast.warning(
@@ -1000,15 +909,9 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Best-effort progress pull after a successful catalog link. Folds the
-  // result into a single user-facing toast so the link feels atomic. Failure
-  // here is non-fatal — the user can hit Reload progress later.
-  //
-  // Mirror of the catalog drift path: if BOTH local and remote progress
-  // have entries, defer auto-merge and surface the progress drift banner
-  // (let the user pick Merge / Local / Remote / Cancel explicitly). When
-  // only one side has data — or both are empty — we auto-merge silently
-  // since LWW per-entry can't lose information.
+  // Best-effort; failure is non-fatal (Reload progress retries). Like the
+  // catalog path: data on both sides → drift banner; otherwise per-entry LWW
+  // merges silently since it can't lose information.
   async function syncProgressOnLink(
     gistId: string,
     catalogSummary: string,
@@ -1019,7 +922,6 @@ export const register = (ctx: $ui.Context) => {
         ctx.toast.success(`Linked to gist ${gistId} — ${catalogSummary}.`);
         return;
       }
-      // Pull remote without merging yet so we can compare.
       let remoteRaw = "";
       try {
         remoteRaw = await client().getGistFile(gistIdNow, PROGRESS_FILENAME);
@@ -1031,9 +933,7 @@ export const register = (ctx: $ui.Context) => {
       const localCount = Object.keys(local.manga).length;
       const remoteCount = Object.keys(remote.manga).length;
       const d = diffProgress(local, remote);
-      // Only a REAL divergence is a drift. Re-linking the SAME gist (or any
-      // identical state) yields no diff — surfacing a banner there was the bug
-      // where relinking a clean gist always nagged. Mirror catalogsEqual above.
+      // Only a real divergence is drift; relinking an identical gist must not nag.
       const progressDiverges =
         d.conflicts > 0 || d.localOnly > 0 || d.remoteOnly > 0;
       if (localCount > 0 && remoteCount > 0 && progressDiverges) {
@@ -1078,8 +978,6 @@ export const register = (ctx: $ui.Context) => {
       persistLocal(resolved, now);
       pendingDrift.set(null);
       pauseSync(null);
-      // Push the resolved catalog so remote matches local immediately
-      // (otherwise the next push could surprise the user again).
       const gistId = effectiveGistId();
       if (gistId) {
         try {
@@ -1091,8 +989,7 @@ export const register = (ctx: $ui.Context) => {
           ctx.toast.success(
             `Drift resolved (${mode}) — ${ent(resolved.length)} on both sides`,
           );
-          // Flush custom-source cache so the resolved catalog is visible
-          // immediately rather than after the configured `cacheMinutes` TTL.
+          // Skip the source's cacheMinutes TTL so the resolved catalog shows now.
           invalidateClientCaches({ catalog: true });
         } catch (e) {
           ctx.toast.error(
@@ -1105,12 +1002,6 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Progress drift resolution — sibling of resolveDrift, runs LWW merge OR
-  // takes one side wholesale, then applies remote-side changes to seanime
-  // and pushes the resolved doc to remote. Same Merge/Local/Remote/Cancel
-  // contract, but Cancel here just defers (leaves drift pending) rather
-  // than reverting the link — the gist link itself is fine, only the
-  // progress sync is undecided.
   async function resolveProgressDrift(mode: "merge" | "local" | "remote") {
     const drift = pendingProgressDrift.get();
     if (!drift) return;
@@ -1136,8 +1027,7 @@ export const register = (ctx: $ui.Context) => {
           updateEntry: applyEntryViaSeanime,
           mediaIdByLocalId: lookup,
         });
-        // Persist locally + push to gist. Clear drift state first so
-        // persistProgress doesn't get blocked by the paused-sync guard.
+        // Clear drift first, or persistProgress's paused-sync guard blocks it.
         pendingProgressDrift.set(null);
         pauseProgressSync(null);
         persistProgress(resolved, now);
@@ -1164,11 +1054,8 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Cancel the pending progress drift WITHOUT touching the gist link or
-  // local data. Hooks resume normal push behavior immediately. Used when
-  // the user wants to defer the decision (catalog drift cancel reverts
-  // the whole link; progress cancel is lighter — the catalog is already
-  // committed, only progress sync is on hold).
+  // Defers without touching the link or local data (catalog drift Cancel
+  // reverts the whole link).
   function cancelProgressDrift() {
     if (!pendingProgressDrift.get()) return;
     pendingProgressDrift.set(null);
@@ -1179,9 +1066,8 @@ export const register = (ctx: $ui.Context) => {
   }
 
   function cancelDriftLink() {
-    // Revert the link entirely so the user's pre-link state is restored. If
-    // we just created the gist for this drift session (freshGist flag),
-    // also delete it from GitHub so we don't leave an empty orphan.
+    // Revert the whole link; if this drift session created the gist, delete it
+    // too so no empty orphan is left.
     const wasFresh = $storage.get<boolean>(K_DRIFT_FRESH_GIST) === true;
     const gistId = effectiveGistId();
     pendingDrift.set(null);
@@ -1239,8 +1125,7 @@ export const register = (ctx: $ui.Context) => {
     invalidateClientCaches({ catalog: true });
   }
 
-  // Allocate a brand-new id that has never been used. Monotonic via the
-  // persisted high-water mark — never reuses a deleted entry's id (see K_NEXT_ID).
+  // Never reuse a deleted id: seanime keys a permanent snapshot on mediaId.
   function allocId(): number {
     const hw = $storage.get<number>(K_NEXT_ID) ?? 0;
     const id = Math.max(hw, nextId(entries.get()) - 1) + 1;
@@ -1251,8 +1136,7 @@ export const register = (ctx: $ui.Context) => {
   async function push(next: MangaCatalogEntry[]) {
     const updatedAt = Date.now();
     if (!hasToken()) {
-      // Local-only mode: persist on this device. The user copies the
-      // serialized JSON into the source's Inline catalog field by hand.
+      // The user pastes the JSON into the source's Inline catalog field by hand.
       persistLocal(next, updatedAt);
       status.set(next.length > 0 ? `Saved ${ent(next.length)} locally` : "");
       return;
@@ -1282,8 +1166,7 @@ export const register = (ctx: $ui.Context) => {
         }
         persistLocal(next, updatedAt);
         status.set(`Synced ${ent(next.length)}`);
-        // Flush the custom-source cache so the next search reflects the
-        // pushed catalog without waiting for its `cacheMinutes` TTL.
+        // Skip the source's cacheMinutes TTL so the next search sees the push.
         invalidateClientCaches({ catalog: true });
       } catch (e) {
         ctx.toast.error(`Sync failed: ${(e as Error).message}`);
@@ -1313,10 +1196,8 @@ export const register = (ctx: $ui.Context) => {
     });
   }
 
-  // Delete a catalog entry. The entry's progress is ALWAYS pruned in the same
-  // op: ids are never reissued (allocId is monotonic), but a future pull/import
-  // could legitimately reintroduce this id, and stale orphan progress would
-  // then bind to it. The delete button warns about the loss first (two-click).
+  // Always prunes the entry's progress too: ids are never reissued, but a pull
+  // or import could reintroduce this id and stale progress would bind to it.
   function deleteEntry(id: number) {
     if (progress.get().manga[String(id)]) {
       const now = Date.now();
@@ -1434,15 +1315,12 @@ export const register = (ctx: $ui.Context) => {
     void connectGitHub();
   });
   ctx.registerEventHandler("lcm-disconnect-github", () => {
-    // Clear the device-flow token only. If a PAT is also set the plugin stays
-    // in Gist mode via that; the gist binding is untouched so re-connecting
-    // re-uses it. oauthTok.set drives the re-render ($storage isn't reactive).
+    // Clears only the device-flow token: a PAT keeps Gist mode, and the binding
+    // stays for re-connect.
     $storage.set(K_OAUTH_TOKEN, "");
     oauthTok.set("");
-    // If a PAT remains we're still connected + syncing via it, so a real
-    // pending drift must stay. Only when FULLY disconnecting (no PAT) do we drop
-    // the drift state — otherwise its banner would resurface on reconnect even
-    // though local mode hid it. The divergence re-detects on the next reload.
+    // With a PAT still syncing, a real drift must stay. Fully disconnecting drops
+    // it so the banner doesn't resurface on reconnect; reload re-detects it.
     if (!patToken()) {
       pendingDrift.set(null);
       pauseSync(null);
@@ -1495,11 +1373,8 @@ export const register = (ctx: $ui.Context) => {
     void push(next);
   });
 
-  // Single import handler — auto-detects catalog vs progress and dispatches
-  // to the right merge / replace path. Merge semantics:
-  //   catalog → mergeCatalog(local, imported)  // local wins on id conflicts
-  //   progress → mergeProgress(local, imported) // per-entry LWW by updatedAt
-  // Replace wipes the corresponding doc and uses the imported one as-is.
+  // Merge: catalog keeps local on id conflicts, progress is per-entry LWW.
+  // Replace takes the imported doc as-is.
   const importFromField = (mode: "merge" | "replace") => {
     const raw = (fJsonIn.current ?? "").trim();
     if (!raw) {
@@ -1596,8 +1471,7 @@ export const register = (ctx: $ui.Context) => {
   }
 
   function renderProgressSection() {
-    // In local mode the stat cards still work (progress is cached in $storage
-    // by the hooks); only the reload button hides, as there's no remote.
+    // Local mode keeps the stats (hooks cache progress); only reload needs a gist.
     const linked = hasToken() && !!effectiveGistId();
     const oCount = orphanCount();
     const oExpanded = orphansExpanded.get();
@@ -1736,7 +1610,7 @@ export const register = (ctx: $ui.Context) => {
 
   function renderConnect(): unknown {
     const start = deviceStart.get();
-    const oauth = oauthTok.get(); // reactive
+    const oauth = oauthTok.get();
     const connected = hasToken();
     const via = oauth ? "GitHub login" : patToken() ? "PAT" : "";
     return githubConnect(tray, {
@@ -1744,8 +1618,7 @@ export const register = (ctx: $ui.Context) => {
       title: "🌐 Sync",
       connecting: connecting.get(),
       connected,
-      // Only a device-flow token is clearable from the tray; a PAT lives in
-      // config, so PAT-only shows the status but no Disconnect button.
+      // A PAT lives in config, so only a device-flow token is clearable here.
       disconnectable: !!oauth,
       connectEvent: "lcm-connect-github",
       disconnectEvent: "lcm-disconnect-github",
@@ -1758,8 +1631,6 @@ export const register = (ctx: $ui.Context) => {
     if (!hasToken()) return null;
     const gid = effectiveGistId();
     const prompt = bindingPrompt.get();
-    // "Link existing gist…" — hosts the paste input, which can't live inside the
-    // ⋮ dropdown. Only meaningful while unlinked; a successful link clears it.
     if (prompt === "link" && !gid) {
       const linkBusy = busyAction.get() === "link-gist";
       return tray.flex(
@@ -1822,9 +1693,7 @@ export const register = (ctx: $ui.Context) => {
 
   function renderSync() {
     if (hasToken()) {
-      // Show the status line only on an explicit op result ("Synced N",
-      // "Reloaded · N", …); the ENTRIES header + Linked pill already convey
-      // the steady state, so there's no static fallback.
+      // Op results only; the header + Linked pill already show the steady state.
       const statusLine = status.get();
       if (!statusLine) return null;
       return tray.stack(
@@ -1867,10 +1736,8 @@ export const register = (ctx: $ui.Context) => {
       fontSize: "0.75rem",
       opacity: "0.6",
     };
-    // Output: two read-only monospace code blocks (catalog + progress), both
-    // collapsible. tray.input has no readOnly prop, so we render as styled
-    // text + userSelect:all so a single click inside selects the whole JSON
-    // ready for ⌘C / Ctrl+C. Helper keeps both sections symmetric.
+    // tray.input has no readOnly prop: render styled text with userSelect:all so
+    // one click selects the whole JSON.
     const renderCodeBlockSection = (opts: {
       label: string;
       content: string;
@@ -1928,8 +1795,6 @@ export const register = (ctx: $ui.Context) => {
       }
       return out;
     };
-    // Section 1: catalog JSON. The user copies this into the custom-source's
-    // 'Inline catalog JSON' setting (primary purpose of local mode).
     items.push(
       ...renderCodeBlockSection({
         label: "{...} GENERATED INLINE CATALOG JSON",
@@ -1941,9 +1806,6 @@ export const register = (ctx: $ui.Context) => {
         hint: "Copy the content and paste into the custom-source's <Inline catalog JSON> setting.",
       }),
     );
-    // Section 2: progress JSON. The custom-source doesn't read this — it's
-    // the plugin's local cache of reading state (kept in sync by hooks even
-    // without a gist). Surfaced here for manual save / cross-device backup.
     items.push(
       ...renderCodeBlockSection({
         label: "{...} GENERATED INLINE PROGRESS JSON",
@@ -2054,24 +1916,14 @@ export const register = (ctx: $ui.Context) => {
 
       const actions: unknown[] = [];
       if (!drifting) {
-        // Apply-progress button: rendered ONLY when local progress for this
-        // entry drifts from seanime's tracked state (or the entry isn't in
-        // the user's list yet). When local matches seanime exactly the
-        // push would be a no-op, so we hide the button rather than offering
-        // a useless click target.
         const rowProgress = progress.get().manga[String(e.id)];
         if (rowProgress) {
           const seanimeData = seanimeListDataLookup.get()?.get(e.id);
           const inListForApply = seanimeData != null;
           const applyRowBusy = busyAction.get() === `apply-progress-${e.id}`;
-          // A field counts as drifted only when LOCAL has a defined value
-          // that differs from seanime's. Skipping local-undefined avoids
-          // false positives when the pre-hook doesn't capture a field.
           const hasDriftRow = hasEntryProgressDrift(e.id);
-          // Keep the button visible during the busy window even when drift
-          // resolves to false mid-flight (applyProgress refreshes the lookup
-          // synchronously after updateEntry — without this guard the loading
-          // spinner would disappear before the user notices it).
+          // Stay visible while busy: applyProgress refreshes the lookup mid-flight,
+          // which would hide the spinner before the user sees it.
           if (hasDriftRow || applyRowBusy) {
             const progSummary = [
               rowProgress.status?.toLowerCase(),
@@ -2181,9 +2033,7 @@ export const register = (ctx: $ui.Context) => {
     });
     if (hasToken()) {
       const layers: unknown[] = [];
-      // tray.alert can't host child buttons, so an alert's actions live in a
-      // bordered notch box right below it (alertActions, shared with the gist
-      // delete-confirm). Rows are centered inside the box.
+      // tray.alert can't host buttons, so its actions sit in a notch box below it.
       const actionBox = (buttonRows: unknown[]) =>
         alertActions(tray, buttonRows);
       const drift = pendingDrift.get();
@@ -2229,9 +2079,7 @@ export const register = (ctx: $ui.Context) => {
           ),
         );
       }
-      // Progress drift banner — same UX shape as the catalog one. Only the
-      // progress section is hidden while it's pending (catalog is fine,
-      // catalog edits + entry CRUD stay enabled).
+      // Only the progress section hides while pending; catalog edits stay enabled.
       const progressDrift = pendingProgressDrift.get();
       if (progressDrift && !drift) {
         const pd = diffProgress(progressDrift.local, progressDrift.remote);
@@ -2283,19 +2131,13 @@ export const register = (ctx: $ui.Context) => {
       if (connect) layers.push(connect);
       const sync = renderSync();
       if (sync) layers.push(sync);
-      // READING PROGRESS goes BEFORE entries — it's the "live state"
-      // surface (stats, drift, orphans). Hidden while any drift is pending
-      // (catalog drift first, progress drift second — both have their own
-      // banner above and the section's buttons would bail anyway).
+      // Hidden during any drift: its banner is above and these buttons would bail.
       if (!drift && !progressDrift) {
         layers.push(renderProgressSection());
       }
       layers.push(entriesSection);
       return tray.stack(joinDividers(tray, layers), { gap: 3 });
     }
-    // Local mode: progress still works (hooks save to $storage); the reload
-    // button hides but stat cards + orphan cleanup remain. renderSync() may be
-    // null → joinDividers skips it (no stray divider).
     const localSync = renderSync();
     return tray.stack(
       joinDividers(tray, [
@@ -2474,9 +2316,6 @@ export const register = (ctx: $ui.Context) => {
     const gistMode = hasToken() && !!effectiveGistId();
     return tray.stack(
       [
-        // Gist mode only: a new entry won't surface in the source if its Catalog
-        // URL is pinned to a revision (…/raw/<sha>/…) — that snapshot never sees
-        // later edits. Remind the user to use the unversioned raw URL.
         ...(isNew && gistMode
           ? [
               tray.alert({
@@ -2548,10 +2387,8 @@ export const register = (ctx: $ui.Context) => {
         ),
         tray.input("Chapters", { fieldRef: fChapters }),
         tray.input("Volumes", { fieldRef: fVolumes }),
-        // Start date stacked as a 3-col row — matches AL_BaseManga_StartDate
-        // (year/month/day). Passing only Year shows "Jan YYYY" in seanime's
-        // entry header (its date format defaults month to January when
-        // missing), so set Month + Day too when known to get the right label.
+        // seanime defaults a missing month to January ("Jan YYYY"), so set Month +
+        // Day too when known.
         tray.flex(
           [
             tray.div(
@@ -2686,11 +2523,8 @@ export const register = (ctx: $ui.Context) => {
     const id = e.searchParams?.id ? parseInt(e.searchParams.id, 10) : 0;
     const local = id > 0 ? localIdFromMediaId(id) : 0;
     currentLocalId.set(local);
-    // When the user navigates to a local-catalog manga entry (the page
-    // that hosts the reader), pull any remote progress changes first so
-    // the chapter list / "continue reading" position reflects the latest
-    // cross-device state. Cooldown inside avoids re-firing on rapid
-    // back-and-forth navigation.
+    // Pull remote progress on entering a local-catalog entry so the reader
+    // position is current; pullProgressSilent's cooldown absorbs rapid nav.
     if (local > 0) {
       void pullProgressSilent("opened entry");
     }
@@ -2713,8 +2547,7 @@ export const register = (ctx: $ui.Context) => {
       mins < 60 ? `*/${mins} * * * *` : `0 */${Math.round(mins / 60)} * * *`;
     try {
       ctx.cron.add("lcm-auto-pull", expr, () => {
-        // Auto-sync = reload (pull + merge + push) on both files. Bails
-        // internally if drift is pending.
+        // reload* bail internally while drift is pending.
         if (effectiveGistId()) {
           void reloadCatalog();
           void reloadProgress();
@@ -2726,19 +2559,11 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Refresh progress state from $storage every time the tray opens. Hooks
-  // (onPostUpdateEntry / onPostUpdateEntryProgress) run in separate goja
-  // runtimes and write directly to $storage; the tray's ctx.state was
-  // initialized once at register() time so it doesn't observe those writes
-  // until we re-read here.
+  // Hooks write $storage from separate runtimes, which ctx.state doesn't see,
+  // so re-read on every open.
   tray.onOpen(() => {
     progress.set(loadProgressDoc());
     progressUpdated.set($storage.get<number>(K_PROGRESS_UPDATED_AT) ?? 0);
-    // Refresh localId → mediaId cache + discover extId if needed. goja's
-    // Promise interop supports `await` on getCollection / discoverExtId
-    // but the values they return do NOT expose `.then()` directly —
-    // calling `.then` throws "Object has no member 'then'". Wrap the
-    // fire-and-forget work in an async IIFE so we can use await.
     void (async () => {
       try {
         const collection = await ctx.manga.getCollection();
@@ -2746,17 +2571,12 @@ export const register = (ctx: $ui.Context) => {
       } catch (e) {
         log.warn("mediaIdLookup refresh failed:", e);
       }
-      // Discover the extId in the background if we haven't cached it yet —
-      // makes the first "Open →" / "Push local progress" click feel instant
-      // for entries that aren't in the user's list yet. discoverExtId may
-      // probe via $anilist.getManga (up to 1023 sync calls) on first run.
+      // Warm the extId so the first Open → / push is instant; may probe up to 1023
+      // $anilist.getManga calls on first run.
       if ($storage.get<number>(K_EXT_ID) == null) {
         try {
           const result = await discoverExtIdImpl(extIdDeps());
-          // After discovery, refresh lookups so the extId-based filter
-          // actually applies (the prior refresh ran with extId=undefined
-          // and fell back to siteUrl). Without this, the first tray.onOpen
-          // leaves seanimeListDataLookup populated via the buggy path.
+          // Re-refresh: the first pass ran without extId and fell back to siteUrl.
           if (result != null) {
             try {
               const fresh = await ctx.manga.getCollection();
@@ -2769,10 +2589,8 @@ export const register = (ctx: $ui.Context) => {
           log.warn("extId discovery failed:", e);
         }
       }
-      // After lookups are warm, pull any remote progress changes silently.
-      // Cooldown inside pullProgressSilent prevents spamming when this fires
-      // back-to-back with screen.onNavigate (e.g., user clicks Open → in the
-      // tray, which closes+opens the tray AND triggers navigation).
+      // pullProgressSilent's cooldown dedupes this with screen.onNavigate (Open →
+      // closes the tray and navigates).
       await pullProgressSilent("tray opened");
       const local = currentLocalId.get();
       if (
@@ -2785,8 +2603,6 @@ export const register = (ctx: $ui.Context) => {
     })();
   });
 
-  // Collapse all expandable sections whenever the tray closes — the next
-  // open starts with a clean compact view.
   tray.onClose(() => {
     bindingPrompt.set("");
     localInfoExpanded.set(false);
@@ -2810,9 +2626,6 @@ export const register = (ctx: $ui.Context) => {
     const gid = effectiveGistId();
     let right: unknown[];
     if (hasToken()) {
-      // Gist mode: badge + a ⋮ actions menu. The paste-input / delete-confirm
-      // that some items need can't live in a dropdown, so those items open an
-      // inline prompt (renderBindingPrompt, driven by bindingPrompt) instead.
       const menuItems: unknown[] = gid
         ? [
             tray.dropdownMenuItem(tray.text("📋 Copy raw catalog URL"), {
@@ -2838,10 +2651,8 @@ export const register = (ctx: $ui.Context) => {
         gid
           ? tray.badge("🔗 Linked", { intent: "success" })
           : tray.badge("🔓 Not linked", { intent: "gray" }),
-        // Only CATALOG drift blocks binding management (link/create conflict
-        // with the pending merge) → disable the trigger then. PROGRESS drift
-        // leaves catalog + binding ops enabled, so the menu stays normal (it
-        // was showing opaque-but-clickable, which is worse than either state).
+        // Only catalog drift conflicts with binding ops; progress drift leaves the
+        // menu enabled.
         tray.dropdownMenu({
           trigger: tray.button("⋮", {
             size: "sm",
@@ -2852,8 +2663,7 @@ export const register = (ctx: $ui.Context) => {
         }),
       ];
     } else {
-      // Local mode: the ⚠️ button reveals CONTENT (limitation note + JSON
-      // output), not actions — so it stays a plain content toggle.
+      // Reveals content (limitation note + JSON), not actions, so no ⋮ menu.
       const expanded = localInfoExpanded.get();
       right = [
         tray.badge("💻 Device only", { intent: "gray" }),

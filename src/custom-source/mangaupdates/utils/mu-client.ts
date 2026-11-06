@@ -1,10 +1,4 @@
-// MangaUpdates v1 read client for the custom-source. `fetchFn` is injected so
-// the client is unit-testable without the network; the Provider passes the
-// `fetch` global.
-//
-// This is the READ side. The mangaupdates-sync plugin has its own auth/write
-// client at src/plugins/mangaupdates-sync/utils/mu-client.ts — separate bundle,
-// separate concern; they only share the endpoint constants.
+// Read side only; mangaupdates-sync has its own auth/write client.
 
 import { MUClientBase } from "../../../_utils/mangaupdates/client";
 import { muRecordUrl, muRecordYear } from "../../../_utils/mangaupdates/record";

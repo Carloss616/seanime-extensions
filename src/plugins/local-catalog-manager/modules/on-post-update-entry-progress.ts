@@ -10,9 +10,6 @@ import {
 import { syncToken } from "../utils/token";
 import type { sharedLib } from "./shared-lib";
 
-// Same logic as onPostUpdateEntry; separate file because seanime registers
-// it under a different hook. The actual decision (push vs restore vs new)
-// lives in handlePostUpdate; this file is a thin adapter.
 export const onPostUpdateEntryProgress = (
   event: $app.PostUpdateEntryProgressEvent,
 ) => {
@@ -43,7 +40,7 @@ export const onPostUpdateEntryProgress = (
     const token = syncToken();
     const gistId = $storage.get<string>(K_GIST_ID) ?? "";
     const syncPaused = $storage.get<boolean>(K_SYNC_PAUSED) ?? false;
-    // When drift is pending, force local-only writes by nulling the client.
+    // Pending drift forces local-only writes.
     const client =
       !syncPaused && token && gistId ? new GistClient(token, fetch) : null;
     const mediaId = event.mediaId;

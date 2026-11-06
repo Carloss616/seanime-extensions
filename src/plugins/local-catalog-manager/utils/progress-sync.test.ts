@@ -82,8 +82,7 @@ describe("buildMediaIdLookup", () => {
   });
 });
 
-// Mirrors the $anilist.updateEntry signature, whose 3rd positional arg is the
-// API-named `scoreRaw` — fed from our ProgressEntry.score (raw POINT_100).
+// $anilist.updateEntry's 3rd arg is `scoreRaw`, fed our raw POINT_100 score.
 type UpdateCall = {
   mediaId: number;
   status?: string;
@@ -433,13 +432,12 @@ describe("handlePostUpdate", () => {
       persistLocal: deps.persistLocal,
     });
     expect(action).toBe("restore");
-    // Local cache populated FROM remote (not from payload defaults).
     expect(deps.persistCalls[0].doc.manga["1"]).toMatchObject({
       status: "CURRENT",
       progress: 50,
       updatedAt: 50,
     });
-    // Remote is the source of truth — applied to seanime, NOT clobbered by push.
+    // Remote is applied, not clobbered by the "Add to List" defaults.
     expect(deps.restoreCalls).toHaveLength(1);
     expect(deps.restoreCalls[0]).toEqual({
       status: "CURRENT",

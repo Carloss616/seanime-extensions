@@ -66,9 +66,8 @@ export class GistClient {
     return data.files?.[filename]?.content ?? "";
   }
 
-  /** Single GET returning owner + raw URL + content, so the link-existing-gist
-   *  flow can persist K_OWNER/K_RAW without a follow-up request (and "Show raw
-   *  catalog URL" works right after linking, not only after the first push). */
+  /** One GET, so linking a gist can store owner + raw URL without a second
+   *  request (and the raw URL works before the first push). */
   async getGistFileWithInfo(
     id: string,
     filename: string,
@@ -104,8 +103,7 @@ export class GistClient {
     }
   }
 
-  /** Read several files from ONE gist in a single GET. Returns filename →
-   *  content, "" for any requested file the gist doesn't have. */
+  /** "" for a requested file the gist doesn't have. */
   async getGistFiles(
     id: string,
     filenames: string[],
@@ -125,8 +123,7 @@ export class GistClient {
     return out;
   }
 
-  /** Create/update several files in ONE PATCH (a filename absent from the gist
-   *  is created). Only pass the files that actually changed. */
+  /** A filename the gist lacks is created. Pass only changed files. */
   async updateGistFiles(
     id: string,
     files: Record<string, string>,
@@ -156,8 +153,7 @@ export class GistClient {
     }
   }
 
-  /** Id of the authenticated user's first gist containing `filename`, or null.
-   *  Lets a second device find the shared sync gist without pasting an id. */
+  /** Lets a second device find the shared sync gist without pasting an id. */
   async findGistByFilename(filename: string): Promise<string | null> {
     const res = await this.fetchFn(`${this.baseUrl}/gists?per_page=100`, {
       method: "GET",

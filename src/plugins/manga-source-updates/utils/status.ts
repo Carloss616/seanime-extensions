@@ -2,7 +2,7 @@ import { unreadChapters } from "./chapters";
 import { classify } from "./classify";
 import type { MangaResult, ResultKind } from "./types";
 
-// Status pill: `+N · M` where N = unread on the best source, M = sources with unread.
+// `+N · M`: N = unread on the best source, M = sources with unread.
 export function statusFor(
   r: MangaResult,
   thinLabel = false,

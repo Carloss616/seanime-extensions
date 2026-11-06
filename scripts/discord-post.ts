@@ -43,8 +43,7 @@ if (!id) {
 
 const readManifest = (p: string) => Bun.file(p).json() as Promise<Manifest>;
 
-// Fast path: by convention the folder is named after the id, so read just that
-// manifest — but confirm its declared id matches (folder == id isn't enforced).
+// Folder == id is only a convention, so the declared id is still checked.
 let m: Manifest | undefined;
 for (const p of new Bun.Glob(`src/*/${id}/manifest.json`).scanSync()) {
   const cand = await readManifest(p);
@@ -54,8 +53,6 @@ for (const p of new Bun.Glob(`src/*/${id}/manifest.json`).scanSync()) {
   }
 }
 
-// Slow path: only when the fast path misses — scan everything to match by id
-// field (covers folder != id) and to list the available ids on a true miss.
 if (!m) {
   const all: Manifest[] = [];
   for (const p of new Bun.Glob("src/*/*/manifest.json").scanSync()) {

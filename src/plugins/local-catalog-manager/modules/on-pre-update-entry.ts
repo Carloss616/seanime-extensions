@@ -10,8 +10,7 @@ import {
 } from "../utils/progress-capture";
 import type { sharedLib } from "./shared-lib";
 
-// Full-entry update hook (status / score / progress). Post receives only
-// mediaId, so we stash the to-be-applied fields in $store keyed by mediaId.
+// The post-hook gets only the mediaId, so the fields are stashed in $store.
 export const onPreUpdateEntry = (event: $app.PreUpdateEntryEvent) => {
   const { createLogger, decodeLocalId } =
     $shared.use<ReturnType<typeof sharedLib>>(SHARED_LIB_NAME);

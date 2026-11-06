@@ -4,7 +4,7 @@ import type { MUResult } from "./mu-client";
 
 const r = (id: string, title: string): MUResult => ({ id, title, url: "" });
 
-// goja exposes $scannerUtils; bun doesn't. Stub it with a Dice-coefficient matcher.
+// bun has no $scannerUtils; stub it with a Dice-coefficient matcher.
 const norm = (s: string) =>
   s
     .toLowerCase()

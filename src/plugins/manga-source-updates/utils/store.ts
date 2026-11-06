@@ -8,8 +8,6 @@ import type {
   StoredResult,
 } from "./types";
 
-// Raw object read from $storage (empty object when absent/malformed). No shape
-// migration on read — records are always written in the current shape.
 function readObj<T>(key: string): T {
   const raw = $storage.get<T>(key);
   return raw != null && typeof raw === "object" ? raw : ({} as T);
@@ -19,8 +17,7 @@ export function isLive(rec: unknown): boolean {
   return rec != null && (rec as { deletedAt?: number }).deletedAt == null;
 }
 
-// Live exclusions as the legacy {mediaId: {pid: reasonString}} shape the scan/UI
-// code already consumes, so routing through the store changes only the boundary.
+// The legacy shape the scan/UI code consumes.
 export function liveExcludedView(
   map: Record<string, Record<string, ExcludedRecord>>,
 ): Record<string, Record<string, string>> {
@@ -35,7 +32,7 @@ export function liveExcludedView(
   return out;
 }
 
-// Live pins as the legacy {mediaId: pid[]} shape.
+// The legacy shape the scan/UI code consumes.
 export function livePinnedView(
   map: Record<string, Record<string, PinRecord>>,
 ): Record<string, string[]> {
@@ -48,10 +45,8 @@ export function livePinnedView(
   return out;
 }
 
-// Carry updatedAt forward for probes whose observable fields are unchanged; bump
-// to `now` for changed or new probes. This is the "only edit what changes" rule
-// for the churniest map — a re-scan that finds the same numbers keeps the old
-// timestamp so sync sees no change.
+// A re-scan that finds the same numbers keeps the old updatedAt, so sync sees
+// no change in the churniest map.
 export function mergeProbeTimestamps(
   prev: Record<string, ProviderProbe>,
   next: Record<string, ProviderProbe>,
@@ -111,8 +106,7 @@ export function setProbes(
   $storage.set(K_PROBES, map);
 }
 
-// The sync seam: one snapshot of all five mediaId-keyed maps (RAW, tombstones
-// included — the merge needs them) and one write of the merged-back result.
+// Raw, tombstones included: the merge needs them.
 export function snapshotLocalMaps(): LocalMaps {
   return {
     digest: getResults(),

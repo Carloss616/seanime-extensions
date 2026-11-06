@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type EntryListConfig, entryList } from "./entry-list.ts";
 
-// Minimal fake `tray`: every builder records a tagged node so the test can
-// walk the returned tree. `img` takes a single opts arg; everything else is
-// (childrenOrArg, opts).
+// `img` takes a single opts arg; every other builder (childrenOrArg, opts).
 type FakeNode = {
   kind: string;
   children?: unknown[];
@@ -104,8 +102,6 @@ describe("entryList — header & search", () => {
   });
 
   test("never emits its own divider — header flex is the first child", () => {
-    // Dividers are now page-stack siblings emitted by the caller (joinDividers),
-    // so the section itself contains no leading rule.
     const out = entryList(fakeTray() as unknown as $ui.Tray, {
       ...baseCfg,
       rows: [{ title: "A" }],
@@ -224,7 +220,7 @@ describe("entryList — opinionated rows", () => {
     const spans = argsOf(walk(out), "span");
     expect(argsOf(walk(out), "text")).toContain("Berserk");
     expect(spans).toContain("2018");
-    expect(argsOf(walk(out), "badge")).toContain("releasing"); // status badge
+    expect(argsOf(walk(out), "badge")).toContain("releasing");
     expect(spans).toContain("c.227");
   });
 

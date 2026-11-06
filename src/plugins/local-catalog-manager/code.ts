@@ -15,8 +15,7 @@ export function init() {
   $app.onPreUpdateEntryProgress(onPreUpdateEntryProgress);
   $app.onPostUpdateEntryProgress(onPostUpdateEntryProgress);
 
-  // Silent cross-device gist sync piggybacked on every manga-collection
-  // fetch — converges progress without the user opening the tray.
+  // Silent cross-device sync on every collection fetch, tray open or not.
   $app.onGetMangaCollection(onGetMangaCollection);
 
   $ui.register(register);

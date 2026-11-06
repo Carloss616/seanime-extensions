@@ -12,9 +12,7 @@ import { wrapUpdateEntryWithSkip } from "../utils/progress-capture";
 import { syncToken } from "../utils/token";
 import type { sharedLib } from "./shared-lib";
 
-// Persist captured payload + sync with the gist (source of truth) —
-// handlePostUpdate branches on cache/remote presence. We don't block
-// event.next() on the network.
+// event.next() must not wait on the network.
 export const onPostUpdateEntry = (event: $app.PostUpdateEntryEvent) => {
   const {
     createLogger,

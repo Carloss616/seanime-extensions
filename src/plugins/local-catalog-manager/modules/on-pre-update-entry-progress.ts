@@ -10,8 +10,7 @@ import {
 } from "../utils/progress-capture";
 import type { sharedLib } from "./shared-lib";
 
-// Chapter-increment hook: no scoreRaw on this event shape — capture only
-// what's available.
+// This event carries no scoreRaw.
 export const onPreUpdateEntryProgress = (
   event: $app.PreUpdateEntryProgressEvent,
 ) => {

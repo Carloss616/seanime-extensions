@@ -1,7 +1,5 @@
-// Shared catalog parsing / serialization for the local-catalog custom-source
-// (reader) and the local-catalog-manager plugin (writer). Entries are native
-// $app.AL_BaseManga / $app.AL_BaseAnime plus a per-record `updatedAt` (merge
-// metadata). See types/local-catalog.d.ts.
+// Entries are $app.AL_BaseManga / AL_BaseAnime plus a per-record `updatedAt`
+// for merging.
 
 export function resolveUserPreferred(title: unknown): string | undefined {
   if (typeof title === "string") {
@@ -15,8 +13,6 @@ export function resolveUserPreferred(title: unknown): string | undefined {
   return undefined;
 }
 
-// Normalize a title (string or partial object) to an AL title object with a
-// populated `userPreferred`, so downstream always sees an object.
 export function coerceTitle(title: unknown): $app.AL_BaseManga_Title {
   if (typeof title === "string") {
     const t = title.trim();
@@ -87,17 +83,10 @@ export function parseCatalog(
   return { manga: [], anime: [] };
 }
 
-// Deterministic key order so repeated writes are byte-stable (a redundant gist
-// push then no-ops on GitHub instead of creating a noise revision). `id` and
-// `title` lead each entry for readability; remaining keys — and nested objects
-// (title, coverImage, startDate, …) — are alphabetical. Array element order
-// (synonyms, genres) is preserved.
-//
-// Nullish values are dropped: AL_BaseManga fields are all optional (never
-// legitimately null), and $storage.set round-trips JS `undefined` through the
-// Go bridge as JSON `null`, so an entry rehydrated from $storage carries
-// explicit nulls for every field the form left blank. JSON.stringify omits
-// `undefined` but keeps `null`, so without this they'd leak into the gist.
+// Stable key order so a redundant gist push is byte-equal and GitHub no-ops
+// instead of adding a revision. Nullish values are dropped: $storage turns
+// `undefined` into `null`, which JSON.stringify keeps, and AL fields are never
+// legitimately null.
 function canonicalizeKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalizeKeys);
   if (value && typeof value === "object") {
@@ -127,13 +116,11 @@ export function serializeCatalog(
     manga: manga.map(canonicalizeKeys),
     anime: anime.map(canonicalizeKeys),
   };
-  // Indented for readability in the GitHub gist UI.
   return JSON.stringify(doc, null, 2);
 }
 
-// Per-entry last-write-wins by `updatedAt` (missing → 0; tie → local), sorted by
-// id. Returned entries are NOT fresh copies — callers that mutate the result
-// should spread first.
+// Last-write-wins by `updatedAt`, tie → local. Entries are NOT copies: spread
+// before mutating.
 export function mergeCatalog(
   local: MangaCatalogEntry[],
   remote: MangaCatalogEntry[],
@@ -147,13 +134,9 @@ export function mergeCatalog(
   return Array.from(byId.values()).sort((a, b) => a.id - b.id);
 }
 
-// True when two catalogs hold byte-identical entries, ignoring array order.
-// Both sides are canonicalized (same key order, nullish dropped) before
-// comparison, so a $storage-rehydrated local (undefined→null round-trip) still
-// matches a freshly-parsed remote. Used to short-circuit a spurious "drift":
-// the link path flags drift whenever BOTH sides are non-empty, even when they
-// are the same data — e.g. re-linking a clean gist, which otherwise pauses
-// sync forever.
+// Canonicalizes both sides so a $storage-rehydrated local (undefined → null)
+// matches a parsed remote. Linking flags drift whenever both sides are
+// non-empty; this keeps re-linking a clean gist from pausing sync forever.
 export function catalogsEqual(
   a: MangaCatalogEntry[],
   b: MangaCatalogEntry[],

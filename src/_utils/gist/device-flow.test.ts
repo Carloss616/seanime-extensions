@@ -123,7 +123,7 @@ describe("DeviceFlowClient", () => {
   });
 });
 
-// Returns a fetch that yields each scripted response in order (last one sticks).
+// The last response repeats.
 function seqFetch(responses: unknown[]) {
   let i = 0;
   const fn = async () => {

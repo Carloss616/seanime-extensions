@@ -1,7 +1,6 @@
 import { MUClient } from "./utils/mu-client";
 
 export class Provider implements CustomSource {
-  // `fetch` is the goja global available in custom-source runtimes.
   private client = new MUClient(fetch);
 
   getSettings(): Settings {
@@ -26,8 +25,7 @@ export class Provider implements CustomSource {
     return this.client.getMangaDetails(id);
   }
 
-  // Anime stubs: required by the abstract CustomSource shape. Seanime does
-  // not gate calls on `supportsAnime`, so these are reachable in practice.
+  // seanime doesn't gate on `supportsAnime`, so these stubs do get called.
   async getAnime(_ids: number[]): Promise<$app.AL_BaseAnime[]> {
     return [];
   }

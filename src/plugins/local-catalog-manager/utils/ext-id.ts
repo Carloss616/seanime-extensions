@@ -1,5 +1,4 @@
-// Discover and cache the seanime-assigned extensionIdentifier (1–1023) for
-// the local-catalog custom-source. See CLAUDE.md "Encoding a mediaId".
+// See CLAUDE.md "Encoding a mediaId".
 
 import { MAX_EXT_ID } from "../../../_utils/custom-source-id";
 
@@ -51,7 +50,7 @@ export async function discoverExtId(
         return extId;
       }
     } catch (_) {
-      // getManga throws for unknown mediaIds — keep probing.
+      // getManga throws for unknown mediaIds.
     }
   }
   return null;

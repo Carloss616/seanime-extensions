@@ -1,5 +1,3 @@
-// $shared factory for "local-catalog" (see CLAUDE.md "$shared").
-
 import {
   decodeExtId,
   decodeLocalId,

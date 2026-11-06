@@ -1,10 +1,3 @@
-// Local-catalog read client for the custom-source. `fetch` and
-// `$getUserPreference` are injected so the client is unit-testable without the
-// goja globals.
-//
-// `parseCatalog` is shared with the local-catalog-manager plugin (same
-// catalog.json wire format) — see src/_utils/local-catalog/catalog.ts.
-
 import {
   coerceTitle,
   parseCatalog,
@@ -14,7 +7,6 @@ import { createLogger } from "../../../_utils/logger";
 const log = createLogger();
 
 export function normalizeEntry(entry: MangaCatalogEntry): $app.AL_BaseManga {
-  // Strip the per-record merge-metadata — it is not part of AL_BaseManga.
   const { updatedAt, ...al } = entry;
   void updatedAt;
   return { ...al, type: al.type ?? "MANGA", title: coerceTitle(al.title) };
@@ -91,8 +83,8 @@ export class LCClient {
   private async fetchRaw(): Promise<unknown> {
     const url = (this.getPref("catalogUrl") || "").trim();
     if (url) {
-      // Fetched verbatim — a revision-pinned gist URL serves a stale snapshot.
-      // The manager's new-entry alert tells the user to use the unversioned URL.
+      // Fetched verbatim: a revision-pinned gist URL serves a stale snapshot,
+      // which the manager's new-entry alert warns about.
       const res = await this.fetchFn(url);
       if (!res.ok) {
         throw new Error(`catalog fetch failed: ${res.status}`);

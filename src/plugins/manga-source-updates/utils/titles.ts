@@ -1,4 +1,3 @@
-// De-duped title list to help the provider match the manga (fuzzy search).
 export function collectTitles(media: $app.AL_BaseManga): string[] {
   const t = media.title ?? {};
   const raw = [t.userPreferred, t.english, t.romaji, ...(media.synonyms ?? [])];
