@@ -54,6 +54,8 @@ export interface ProviderProbe extends TimestampMeta {
   count: number;
   matched: boolean; // returned chapters
   errored: boolean; // fetch threw, vs. simply no match
+  // Device-local like the errored probe itself, so it never reaches the gist.
+  error?: string;
 }
 
 export type ProbeMap = Record<string, ProviderProbe>;

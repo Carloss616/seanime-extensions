@@ -10,3 +10,10 @@ export function readingEntries(
   }
   return out;
 }
+
+export function stalestFirst<T>(
+  entries: T[],
+  scannedAt: (e: T) => number,
+): T[] {
+  return [...entries].sort((a, b) => scannedAt(a) - scannedAt(b));
+}

@@ -1,3 +1,4 @@
+import { ERROR_MAX_LEN } from "./constants";
 import type { ProviderProbe } from "./types";
 
 // `chapter` is a Go-wrapped string; coerce before parsing.
@@ -23,7 +24,9 @@ export function makeProbe(
   provider: string,
   providerName: string,
   chapters: $app.HibikeManga_ChapterDetails[] | null,
+  error?: string,
 ): ProviderProbe {
+  const msg = chapters == null && error ? error.slice(0, ERROR_MAX_LEN) : "";
   return {
     provider,
     // Go-bound value; charCodeAt (avatar hash) and tray.text misbehave on it.
@@ -32,6 +35,7 @@ export function makeProbe(
     count: chapters?.length ?? 0,
     matched: !!chapters && chapters.length > 0,
     errored: chapters == null,
+    ...(msg ? { error: msg } : {}),
     // Stamped on persist (mergeProbeTimestamps).
     updatedAt: 0,
   };

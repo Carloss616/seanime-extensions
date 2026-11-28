@@ -5,6 +5,25 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-11-28
+
+### Added
+- A source that failed shows why: an ⓘ next to it in the source detail carries the error message.
+- A source whose chapter numbering runs far ahead of the others (more than twice the far-behind gap above their median) is marked ⚠ # in the detail and left out of the `+N`, the card badge and the "New on" bar.
+- Auto-exclusions are no longer forever: one 7 days old or more is checked again on the next scan of that manga, and dropped if the source recovered.
+
+### Changed
+- A fetch error only auto-excludes a source when it fails on two scans in a row; one network hiccup no longer drops it.
+- A whole-list scan starts with the manga checked longest ago, so a cancelled scan still reaches the ones that waited most.
+- Sources are read through a pool of `parallelBatch` reads: a slow source no longer holds up the rest of its batch.
+- Failures stay on the device where they happened: a failed read and an auto-exclusion for fetch errors no longer sync to your other devices. Exclusions you make by hand still do.
+- Sync drops removal records older than 90 days, so the gist stops growing forever.
+
+### Fixed
+- Excluding or including a source while a scan was running could be undone when that scan finished.
+- A sync could undo an exclusion, pin or scan result written while it was waiting on GitHub.
+- Scanning a long reading list wrote the whole per-source cache once per source; it's now once per manga.
+
 ## [1.8.8] - 2026-07-22
 
 ### Fixed

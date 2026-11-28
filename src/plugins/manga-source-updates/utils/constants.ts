@@ -41,3 +41,10 @@ export const REASONS: Record<
 
 export const reasonLabel = (key: ExcludeReason) => REASONS[key].badge;
 export const reasonIntent = (key: ExcludeReason) => REASONS[key].intent;
+
+export const AUTO_RECHECK_DAYS = 7;
+// A source this many far-behind gaps above the others' median is suspicious.
+export const SUSPICIOUS_FACTOR = 2;
+export const ERROR_MAX_LEN = 200;
+// Sync tombstones older than this are dropped: every device has seen them.
+export const PURGE_AFTER_MS = 90 * 86_400_000;

@@ -54,3 +54,18 @@ describe("makeProbe", () => {
     expect(p.matched).toBe(true);
   });
 });
+
+describe("makeProbe error", () => {
+  test("keeps why a failed read failed", () => {
+    expect(makeProbe("a", "A", null, "HTTP 503").error).toBe("HTTP 503");
+  });
+
+  test("no error key on a read that worked or had no message", () => {
+    expect("error" in makeProbe("a", "A", [], "x")).toBe(false);
+    expect("error" in makeProbe("a", "A", null)).toBe(false);
+  });
+
+  test("caps a long message", () => {
+    expect(makeProbe("a", "A", null, "x".repeat(500)).error?.length).toBe(200);
+  });
+});

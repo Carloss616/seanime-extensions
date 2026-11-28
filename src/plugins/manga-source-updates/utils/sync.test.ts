@@ -15,17 +15,22 @@ import {
   emptyLocalMaps,
   ensureGist,
   filesToWireMaps,
+  keepLocalEdits,
   type LocalMaps,
   localizeWireMaps,
+  localOnlyPairs,
   mergeLocalBack,
   mergeMaps,
   omitCells,
+  purgeTombstones,
   reinjectCells,
+  stripLocalOnly,
   syncMsu,
   toWireMaps,
   type WireMaps,
   wireMapsToFiles,
 } from "./sync";
+import type { ProviderProbe } from "./types";
 
 const log = console;
 
@@ -499,5 +504,196 @@ describe("omitCells / reinjectCells", () => {
   test("reinjectCells skips a pair absent from the source", () => {
     const merged = { "2": { mangadex: { latest: 9 } } };
     expect(reinjectCells(merged, {}, pairs)).toEqual(merged);
+  });
+});
+
+const pr = (o: Partial<ProviderProbe> = {}): ProviderProbe => ({
+  provider: "a",
+  providerName: "A",
+  latest: 20,
+  count: 20,
+  matched: true,
+  errored: false,
+  updatedAt: 1,
+  ...o,
+});
+const failed = { errored: true, matched: false, count: 0, latest: 0 };
+
+describe("local-only cells", () => {
+  const maps = {
+    probes: { "1": { a: pr(failed), b: pr({ provider: "b" }) } },
+    exclusions: {
+      "1": {
+        a: { reason: "error-found" as const, updatedAt: 1 },
+        b: { reason: "error-found" as const, updatedAt: 1 },
+        c: { reason: "error-found" as const, updatedAt: 1 },
+        d: { reason: "outdated" as const, updatedAt: 1 },
+      },
+    },
+    pins: {
+      "1": { b: { updatedAt: 1 }, c: { updatedAt: 1, deletedAt: 2 } },
+    },
+  };
+
+  test("errored probes and unpinned error-found exclusions stay local", () => {
+    const lo = localOnlyPairs(maps);
+    expect([...lo.probes]).toEqual(["1\0a"]);
+    expect([...lo.exclusions].sort()).toEqual(["1\0a", "1\0c"]);
+  });
+
+  test("stripLocalOnly drops only those cells", () => {
+    const out = stripLocalOnly({ ...emptyLocalMaps(), ...maps });
+    expect(Object.keys(out.probes["1"])).toEqual(["b"]);
+    expect(Object.keys(out.exclusions["1"]).sort()).toEqual(["b", "d"]);
+  });
+
+  test("syncMsu ignores another device's failures", async () => {
+    const { client } = scriptedClient({
+      "GET https://api.github.com/gists/gid": () =>
+        gistFilesResponse({
+          [SYNC_FILE_PROBES]: JSON.stringify({ "222": { a: pr(failed) } }),
+          [SYNC_FILE_EXCLUSIONS]: JSON.stringify({
+            "222": { a: { reason: "error-found", updatedAt: 1 } },
+          }),
+        }),
+      "PATCH https://api.github.com/gists/gid": () => ({}),
+    });
+    const res = await syncMsu({
+      client,
+      gistId: "gid",
+      local: emptyLocalMaps(),
+      sources: {},
+      extIdForManifest: () => null,
+      log,
+    });
+    expect(res.writeBack.probes["222"]?.a).toBeUndefined();
+    expect(res.writeBack.exclusions["222"]?.a).toBeUndefined();
+    expect(res.changedFiles).toEqual([]);
+  });
+});
+
+describe("purgeTombstones", () => {
+  const D = 86_400_000;
+  const now = 200 * D;
+  const maxAge = 90 * D;
+
+  test("drops tombstones older than maxAge at every level", () => {
+    const maps: LocalMaps = {
+      ...emptyLocalMaps(),
+      digest: {
+        "1": { title: "x", updatedAt: 0, deletedAt: now - 91 * D } as never,
+      },
+      pins: {
+        "1": {
+          old: { updatedAt: 0, deletedAt: now - 91 * D },
+          recent: { updatedAt: 0, deletedAt: now - 89 * D },
+          live: { updatedAt: 0 },
+        },
+      },
+      matches: {
+        "1": {
+          a: {
+            i1: { mappedId: "m", updatedAt: 0, deletedAt: now - 91 * D },
+          },
+        },
+      } as never,
+    };
+    const out = purgeTombstones(maps, now, maxAge);
+    expect(out.digest["1"]).toBeUndefined();
+    expect(Object.keys(out.pins["1"]).sort()).toEqual(["live", "recent"]);
+    expect(out.matches["1"].a).toEqual({});
+  });
+
+  test("syncMsu doesn't push just to purge an old remote tombstone", async () => {
+    const { client } = scriptedClient({
+      "GET https://api.github.com/gists/gid": () =>
+        gistFilesResponse({
+          [SYNC_FILE_EXCLUSIONS]: JSON.stringify({
+            "222": {
+              a: { reason: "other", updatedAt: 0, deletedAt: now - 91 * D },
+            },
+          }),
+        }),
+      "PATCH https://api.github.com/gists/gid": () => ({}),
+    });
+    const res = await syncMsu({
+      client,
+      gistId: "gid",
+      local: emptyLocalMaps(),
+      sources: {},
+      extIdForManifest: () => null,
+      log,
+      now,
+    });
+    expect(res.changedFiles).toEqual([]);
+    expect(res.writeBack.exclusions["222"]?.a).toBeUndefined();
+  });
+});
+
+describe("mixed 1.8 / 1.9 instances", () => {
+  test("a newer remote failure doesn't make 1.9 push its older good probe", async () => {
+    const { client } = scriptedClient({
+      "GET https://api.github.com/gists/gid": () =>
+        gistFilesResponse({
+          [SYNC_FILE_PROBES]: JSON.stringify({
+            "222": { a: pr({ ...failed, updatedAt: 9 }) },
+          }),
+        }),
+      "PATCH https://api.github.com/gists/gid": () => ({}),
+    });
+    const res = await syncMsu({
+      client,
+      gistId: "gid",
+      local: { ...emptyLocalMaps(), probes: { "222": { a: pr() } } },
+      sources: {},
+      extIdForManifest: () => null,
+      log,
+    });
+    expect(res.changedFiles).toEqual([]);
+    expect(res.writeBack.probes["222"].a.errored).toBe(false);
+  });
+});
+
+describe("keepLocalEdits", () => {
+  test("a cell changed locally during the round-trip beats the write-back", () => {
+    const before: LocalMaps = {
+      ...emptyLocalMaps(),
+      pins: { "1": { a: { updatedAt: 1 } } },
+      exclusions: { "1": { x: { reason: "other", updatedAt: 1 } } },
+      digest: { "1": { title: "t", updatedAt: 1, lastScannedAt: 1 } as never },
+    };
+    const after: LocalMaps = {
+      ...before,
+      pins: { "1": { a: { updatedAt: 1 }, b: { updatedAt: 5 } } },
+      exclusions: {
+        "1": { x: { reason: "other", updatedAt: 5, deletedAt: 5 } },
+      },
+      digest: { "1": { title: "t", updatedAt: 1, lastScannedAt: 9 } as never },
+    };
+    const writeBack: LocalMaps = {
+      ...emptyLocalMaps(),
+      pins: { "1": { a: { updatedAt: 1 } }, "2": { c: { updatedAt: 3 } } },
+      exclusions: { "1": { x: { reason: "other", updatedAt: 1 } } },
+      digest: { "1": { title: "t2", updatedAt: 2, lastScannedAt: 1 } as never },
+    };
+    const out = keepLocalEdits(writeBack, before, after);
+    expect(Object.keys(out.pins["1"]).sort()).toEqual(["a", "b"]);
+    expect(out.pins["2"].c.updatedAt).toBe(3);
+    expect(out.exclusions["1"].x.deletedAt).toBe(5);
+    expect(out.digest["1"].lastScannedAt).toBe(9);
+  });
+
+  test("an untouched cell takes the write-back", () => {
+    const before: LocalMaps = {
+      ...emptyLocalMaps(),
+      pins: { "1": { a: { updatedAt: 1 } } },
+    };
+    const writeBack: LocalMaps = {
+      ...emptyLocalMaps(),
+      pins: { "1": { a: { updatedAt: 7, deletedAt: 7 } } },
+    };
+    expect(
+      keepLocalEdits(writeBack, before, before).pins["1"].a.deletedAt,
+    ).toBe(7);
   });
 });

@@ -1,5 +1,6 @@
 import type { GistClient } from "../../../_utils/gist/client";
 import {
+  PURGE_AFTER_MS,
   SYNC_FILE_DIGEST,
   SYNC_FILE_EXCLUSIONS,
   SYNC_FILE_MATCHES,
@@ -86,6 +87,113 @@ export function reinjectCells<T>(
     out[mid] = { ...(out[mid] ?? {}), [pid]: val };
   }
   return out;
+}
+
+// A source can fail on one device and read fine on another (network, DNS), so
+// a failure and the auto-exclusion it caused stay where they happened. A pin
+// makes an error-found exclusion the user's choice, which travels.
+export function localOnlyPairs(
+  maps: Pick<LocalMaps, "probes" | "exclusions" | "pins">,
+): { probes: Set<string>; exclusions: Set<string> } {
+  const probes = new Set<string>();
+  const exclusions = new Set<string>();
+  for (const [mid, inner] of Object.entries(maps.probes)) {
+    for (const [pid, p] of Object.entries(inner)) {
+      if (p?.errored === true) probes.add(`${mid}\0${pid}`);
+    }
+  }
+  for (const [mid, inner] of Object.entries(maps.exclusions)) {
+    for (const [pid, rec] of Object.entries(inner)) {
+      const pin = maps.pins[mid]?.[pid];
+      const pinned = pin != null && pin.deletedAt == null;
+      if (rec?.reason === "error-found" && !pinned)
+        exclusions.add(`${mid}\0${pid}`);
+    }
+  }
+  return { probes, exclusions };
+}
+
+export function stripLocalOnly(maps: WireMaps): WireMaps {
+  const lo = localOnlyPairs(maps);
+  return {
+    ...maps,
+    probes: omitCells(maps.probes, lo.probes),
+    exclusions: omitCells(maps.exclusions, lo.exclusions),
+  };
+}
+
+// Every device has applied a removal this old. Outer keys stay (possibly
+// empty) so mergeLocalBack overwrites them instead of keeping the old inner.
+export function purgeTombstones(
+  maps: LocalMaps,
+  now: number,
+  maxAgeMs: number,
+): LocalMaps {
+  const old = (r: TimestampMeta | undefined) =>
+    r?.deletedAt != null && now - r.deletedAt > maxAgeMs;
+  const one = <T extends TimestampMeta>(m: Record<string, T>) => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(m)) if (!old(v)) out[k] = v;
+    return out;
+  };
+  const two = <T extends TimestampMeta>(
+    m: Record<string, Record<string, T>>,
+  ) => {
+    const out: Record<string, Record<string, T>> = {};
+    for (const [k, v] of Object.entries(m)) out[k] = one(v);
+    return out;
+  };
+  const matches: LocalMaps["matches"] = {};
+  for (const [k, v] of Object.entries(maps.matches)) matches[k] = two(v);
+  return {
+    digest: one(maps.digest),
+    exclusions: two(maps.exclusions),
+    pins: two(maps.pins),
+    probes: two(maps.probes),
+    matches,
+  };
+}
+
+// The round-trip awaits the network, so a scan or a tap can write a cell
+// meanwhile; writing the write-back over it would silently undo that edit.
+export function keepLocalEdits(
+  writeBack: LocalMaps,
+  before: LocalMaps,
+  after: LocalMaps,
+): LocalMaps {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const level = (
+    wb: Record<string, unknown>,
+    b: Record<string, unknown>,
+    a: Record<string, unknown>,
+    depth: number,
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...wb };
+    for (const k of Object.keys(a)) {
+      if (same(a[k], b[k])) continue;
+      out[k] =
+        depth > 1
+          ? level(
+              (wb[k] ?? {}) as Record<string, unknown>,
+              (b[k] ?? {}) as Record<string, unknown>,
+              a[k] as Record<string, unknown>,
+              depth - 1,
+            )
+          : a[k];
+    }
+    return out;
+  };
+  const out = { ...writeBack } as Record<string, unknown>;
+  for (const { section, level: depth } of SYNC_FILES) {
+    out[section] = level(
+      writeBack[section] as Record<string, unknown>,
+      before[section] as Record<string, unknown>,
+      after[section] as Record<string, unknown>,
+      depth,
+    );
+  }
+  return out as unknown as LocalMaps;
 }
 
 // A delete newer than an edit wins; an edit newer than a tombstone resurrects.
@@ -493,6 +601,7 @@ export interface SyncDeps {
   // Limits only the PUSH; pull/merge/write-back cover every section. Lets a
   // manual edit push its own file live while scans push digest/probes later.
   pushSections?: Set<SyncSection>;
+  now?: number;
 }
 
 export interface SyncResult {
@@ -504,7 +613,10 @@ export interface SyncResult {
 }
 
 export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
-  const { maps: wireLocal, dropped } = toWireMaps(deps.local, deps.sources);
+  const now = deps.now ?? Date.now();
+  // Local too: mergeLocalBack keeps digest keys the merge no longer carries.
+  const local = purgeTombstones(deps.local, now, PURGE_AFTER_MS);
+  const { maps: wireLocal, dropped } = toWireMaps(local, deps.sources);
   if (dropped.length > 0) {
     deps.log.warn(
       `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref from push`,
@@ -518,10 +630,13 @@ export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
     remoteFiles = {};
   }
   const remote = filesToWireMaps(remoteFiles);
-  const merged = mergeMaps(wireLocal, remote);
-
-  const mergedFiles = wireMapsToFiles(merged);
-  const remoteCanon = wireMapsToFiles(remote);
+  const purge = (m: WireMaps) => purgeTombstones(m, now, PURGE_AFTER_MS);
+  // The push decision keeps the cells this version ignores and compares
+  // purged with purged: a 1.8.x peer re-adds both, so dropping them here would
+  // push on every sync from both sides.
+  const mergedFiles = wireMapsToFiles(purge(mergeMaps(wireLocal, remote)));
+  const remoteCanon = wireMapsToFiles(purge(remote));
+  const merged = purge(mergeMaps(wireLocal, stripLocalOnly(remote)));
   const changed: Record<string, string> = {};
   for (const { section, file } of SYNC_FILES) {
     if (deps.pushSections && !deps.pushSections.has(section)) continue;
@@ -543,6 +658,6 @@ export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
       `msu-sync: ${unresolved.length} remote key(s) not localizable on this instance`,
     );
   }
-  const writeBack = mergeLocalBack(deps.local, localized);
+  const writeBack = mergeLocalBack(local, localized);
   return { pushed, changedFiles, writeBack, dropped, unresolved };
 }

@@ -1001,6 +1001,38 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     } catch {}
     return { mediaId, progress };
   }
+  var K_DIGEST = "digest";
+  var K_EXCLUSIONS = "exclusions";
+  var K_MATCHES = "matches";
+  var K_PINS = "pins";
+  var K_PROBES = "probes";
+  var K_SOURCES = "sources";
+  var K_INSTANCE_ID = "instanceId";
+  var K_OAUTH_TOKEN = "oauthToken";
+  var K_GIST_ID = "gistId";
+  var K_SYNCED_AT = "syncedAt";
+  var SYNC_FILE_DIGEST = "seanime-msu-digest.json";
+  var SYNC_FILE_EXCLUSIONS = "seanime-msu-exclusions.json";
+  var SYNC_FILE_MATCHES = "seanime-msu-matches.json";
+  var SYNC_FILE_PINS = "seanime-msu-pins.json";
+  var SYNC_FILE_PROBES = "seanime-msu-probes.json";
+  var REASONS = {
+    outdated: { menu: "Behind / outdated", badge: "behind", intent: "warning" },
+    "bad-numbering": {
+      menu: "Wrong chapter numbers",
+      badge: "bad numbers",
+      intent: "warning",
+    },
+    "not-matched": { menu: "No match", badge: "no match", intent: "warning" },
+    "error-found": { menu: "Fetch error", badge: "error", intent: "alert" },
+    other: { menu: "Other", badge: "manual", intent: "gray" },
+  };
+  var reasonLabel = (key) => REASONS[key].badge;
+  var reasonIntent = (key) => REASONS[key].intent;
+  var AUTO_RECHECK_DAYS = 7;
+  var SUSPICIOUS_FACTOR = 2;
+  var ERROR_MAX_LEN = 200;
+  var PURGE_AFTER_MS = 90 * 86400000;
   function latestChapter(chapters) {
     let max = 0;
     for (const ch of chapters) {
@@ -1012,7 +1044,8 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
   function unreadChapters(read, latest) {
     return Math.max(0, Math.floor(latest - read));
   }
-  function makeProbe(provider, providerName, chapters) {
+  function makeProbe(provider, providerName, chapters, error) {
+    const msg = chapters == null && error ? error.slice(0, ERROR_MAX_LEN) : "";
     return {
       provider,
       providerName: String(providerName),
@@ -1020,6 +1053,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       count: chapters?.length ?? 0,
       matched: !!chapters && chapters.length > 0,
       errored: chapters == null,
+      ...(msg ? { error: msg } : {}),
       updatedAt: 0,
     };
   }
@@ -1049,138 +1083,8 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     }
     return out;
   }
-  var K_DIGEST = "digest";
-  var K_EXCLUSIONS = "exclusions";
-  var K_MATCHES = "matches";
-  var K_PINS = "pins";
-  var K_PROBES = "probes";
-  var K_SOURCES = "sources";
-  var K_INSTANCE_ID = "instanceId";
-  var K_OAUTH_TOKEN = "oauthToken";
-  var K_GIST_ID = "gistId";
-  var K_SYNCED_AT = "syncedAt";
-  var SYNC_FILE_DIGEST = "seanime-msu-digest.json";
-  var SYNC_FILE_EXCLUSIONS = "seanime-msu-exclusions.json";
-  var SYNC_FILE_MATCHES = "seanime-msu-matches.json";
-  var SYNC_FILE_PINS = "seanime-msu-pins.json";
-  var SYNC_FILE_PROBES = "seanime-msu-probes.json";
-  var REASONS = {
-    outdated: { menu: "Behind / outdated", badge: "behind", intent: "warning" },
-    "bad-numbering": {
-      menu: "Wrong chapter numbers",
-      badge: "bad numbers",
-      intent: "warning",
-    },
-    "not-matched": { menu: "No match", badge: "no match", intent: "warning" },
-    "error-found": { menu: "Fetch error", badge: "error", intent: "alert" },
-    other: { menu: "Other", badge: "manual", intent: "gray" },
-  };
-  var reasonLabel = (key) => REASONS[key].badge;
-  var reasonIntent = (key) => REASONS[key].intent;
-  function clearedExclusions(excluded, pinned, mediaId, now) {
-    const scopeKeys =
-      mediaId == null ? Object.keys(excluded) : [String(mediaId)];
-    const pinScopeKeys =
-      mediaId == null ? Object.keys(pinned) : [String(mediaId)];
-    const nextExcluded = { ...excluded };
-    for (const key of scopeKeys) {
-      const providers = nextExcluded[key];
-      if (!providers) continue;
-      const nextProviders = { ...providers };
-      for (const [pid, rec] of Object.entries(providers)) {
-        if (rec.deletedAt == null) {
-          nextProviders[pid] = { ...rec, updatedAt: now, deletedAt: now };
-        }
-      }
-      nextExcluded[key] = nextProviders;
-    }
-    const nextPinned = { ...pinned };
-    for (const key of pinScopeKeys) {
-      const providers = nextPinned[key];
-      if (!providers) continue;
-      const nextProviders = { ...providers };
-      for (const [pid, rec] of Object.entries(providers)) {
-        if (rec.deletedAt == null) {
-          nextProviders[pid] = { ...rec, updatedAt: now, deletedAt: now };
-        }
-      }
-      nextPinned[key] = nextProviders;
-    }
-    return { excluded: nextExcluded, pinned: nextPinned };
-  }
-  var EXT_ID_OFFSET = 2147483648;
-  var LOCAL_ID_RANGE = 1099511627776;
-  var MAX_EXT_ID = 1023;
-  function isCustomSourceId(mediaId) {
-    return mediaId >= EXT_ID_OFFSET;
-  }
-  function decodeLocalId(mediaId) {
-    return (mediaId - EXT_ID_OFFSET) % LOCAL_ID_RANGE;
-  }
-  function decodeExtId(mediaId) {
-    return Math.floor((mediaId - EXT_ID_OFFSET) / LOCAL_ID_RANGE);
-  }
-  function encodeMediaId(extId, localId) {
-    return EXT_ID_OFFSET + extId * LOCAL_ID_RANGE + localId;
-  }
-  function parseCustomSourceManifestId(siteUrl) {
-    const PREFIX = "ext_custom_source_";
-    if (!siteUrl || siteUrl.indexOf(PREFIX) !== 0) return;
-    const end = siteUrl.indexOf("|END|");
-    if (end < 0) return;
-    const id = siteUrl.slice(PREFIX.length, end);
-    return id || undefined;
-  }
-  function stableCustomSourceKey(manifestId, localId) {
-    return `${manifestId}:${localId}`;
-  }
-  function buildManifestExtIdIndex(sources) {
-    const out = {};
-    for (const ref of Object.values(sources)) {
-      if (ref.deletedAt != null) continue;
-      if (out[ref.manifestId] == null) out[ref.manifestId] = ref.extId;
-    }
-    return out;
-  }
-  function probeExtId(manifestId, localId, deps) {
-    for (let extId = 1; extId <= MAX_EXT_ID; extId++) {
-      if (extId % 64 === 0) deps.sleep(0);
-      try {
-        const m = deps.getManga(encodeMediaId(extId, localId));
-        if (
-          m?.siteUrl &&
-          parseCustomSourceManifestId(m.siteUrl) === manifestId
-        ) {
-          return extId;
-        }
-      } catch (_) {}
-    }
-    return null;
-  }
-  function createHeaderProgressReader(ctx) {
-    let cache = null;
-    const read = async (badgeEl) => {
-      const fromBadge = await parseDomNumber(badgeEl);
-      if (fromBadge != null) return fromBadge;
-      if (badgeEl == null && cache != null) return cache;
-      try {
-        const els = await ctx.dom.query(
-          "[data-media-page-header-progress-badge-progress]",
-        );
-        return await parseDomNumber(els?.[0]);
-      } catch {
-        return null;
-      }
-    };
-    return {
-      read,
-      setCache: (v) => {
-        cache = v;
-      },
-      clearCache: () => {
-        cache = null;
-      },
-    };
+  function stalestFirst(entries, scannedAt) {
+    return [...entries].sort((a, b) => scannedAt(a) - scannedAt(b));
   }
   function upsertMatch(map, mediaId, provider, instanceId, mappedId, now) {
     const key = String(mediaId);
@@ -1262,15 +1166,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     }
     return out;
   }
-  function livePinnedView(map) {
-    const out = {};
-    for (const [media, providers] of Object.entries(map)) {
-      out[media] = Object.entries(providers)
-        .filter(([, rec]) => isLive(rec))
-        .map(([pid]) => pid);
-    }
-    return out;
-  }
   function mergeProbeTimestamps(prev, next, now) {
     const out = {};
     for (const [pid, probe] of Object.entries(next)) {
@@ -1300,9 +1195,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
   function setPinned(map) {
     $storage.set(K_PINS, map);
   }
-  function getPinnedView() {
-    return livePinnedView(getPinned());
-  }
   function getResults() {
     return readObj(K_DIGEST);
   }
@@ -1330,6 +1222,138 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     setPinned(maps.pins);
     setProbes(maps.probes);
     setMatches(maps.matches);
+  }
+  function clearedExclusions(excluded, pinned, mediaId, now) {
+    const scopeKeys =
+      mediaId == null ? Object.keys(excluded) : [String(mediaId)];
+    const pinScopeKeys =
+      mediaId == null ? Object.keys(pinned) : [String(mediaId)];
+    const nextExcluded = { ...excluded };
+    for (const key of scopeKeys) {
+      const providers = nextExcluded[key];
+      if (!providers) continue;
+      const nextProviders = { ...providers };
+      for (const [pid, rec] of Object.entries(providers)) {
+        if (rec.deletedAt == null) {
+          nextProviders[pid] = { ...rec, updatedAt: now, deletedAt: now };
+        }
+      }
+      nextExcluded[key] = nextProviders;
+    }
+    const nextPinned = { ...pinned };
+    for (const key of pinScopeKeys) {
+      const providers = nextPinned[key];
+      if (!providers) continue;
+      const nextProviders = { ...providers };
+      for (const [pid, rec] of Object.entries(providers)) {
+        if (rec.deletedAt == null) {
+          nextProviders[pid] = { ...rec, updatedAt: now, deletedAt: now };
+        }
+      }
+      nextPinned[key] = nextProviders;
+    }
+    return { excluded: nextExcluded, pinned: nextPinned };
+  }
+  var DAY_MS = 86400000;
+  var recheckDue = (rec, now) =>
+    now - rec.updatedAt >= AUTO_RECHECK_DAYS * DAY_MS;
+  function judgeProbe(excluded, pinned, probe, prev, read, gap, now) {
+    const pid = probe.provider;
+    if (isLive(pinned[pid])) return;
+    const kind = classify(read, probe.latest, probe.count, probe.errored, gap);
+    const rec = excluded[pid];
+    if (isLive(rec)) {
+      if (!recheckDue(rec, now)) return;
+      return isBadKind(kind)
+        ? { reason: kind, updatedAt: now }
+        : { ...rec, updatedAt: now, deletedAt: now };
+    }
+    if (!isBadKind(kind)) return;
+    if (kind === "error-found" && !prev?.errored) return;
+    return { reason: kind, updatedAt: now };
+  }
+  function expiredAutoExclusions(excluded, pinned, now) {
+    return Object.entries(excluded)
+      .filter(
+        ([pid, rec]) =>
+          isLive(rec) && !isLive(pinned[pid]) && recheckDue(rec, now),
+      )
+      .map(([pid]) => pid)
+      .sort();
+  }
+  var EXT_ID_OFFSET = 2147483648;
+  var LOCAL_ID_RANGE = 1099511627776;
+  var MAX_EXT_ID = 1023;
+  function isCustomSourceId(mediaId) {
+    return mediaId >= EXT_ID_OFFSET;
+  }
+  function decodeLocalId(mediaId) {
+    return (mediaId - EXT_ID_OFFSET) % LOCAL_ID_RANGE;
+  }
+  function decodeExtId(mediaId) {
+    return Math.floor((mediaId - EXT_ID_OFFSET) / LOCAL_ID_RANGE);
+  }
+  function encodeMediaId(extId, localId) {
+    return EXT_ID_OFFSET + extId * LOCAL_ID_RANGE + localId;
+  }
+  function parseCustomSourceManifestId(siteUrl) {
+    const PREFIX = "ext_custom_source_";
+    if (!siteUrl || siteUrl.indexOf(PREFIX) !== 0) return;
+    const end = siteUrl.indexOf("|END|");
+    if (end < 0) return;
+    const id = siteUrl.slice(PREFIX.length, end);
+    return id || undefined;
+  }
+  function stableCustomSourceKey(manifestId, localId) {
+    return `${manifestId}:${localId}`;
+  }
+  function buildManifestExtIdIndex(sources) {
+    const out = {};
+    for (const ref of Object.values(sources)) {
+      if (ref.deletedAt != null) continue;
+      if (out[ref.manifestId] == null) out[ref.manifestId] = ref.extId;
+    }
+    return out;
+  }
+  function probeExtId(manifestId, localId, deps) {
+    for (let extId = 1; extId <= MAX_EXT_ID; extId++) {
+      if (extId % 64 === 0) deps.sleep(0);
+      try {
+        const m = deps.getManga(encodeMediaId(extId, localId));
+        if (
+          m?.siteUrl &&
+          parseCustomSourceManifestId(m.siteUrl) === manifestId
+        ) {
+          return extId;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+  function createHeaderProgressReader(ctx) {
+    let cache = null;
+    const read = async (badgeEl) => {
+      const fromBadge = await parseDomNumber(badgeEl);
+      if (fromBadge != null) return fromBadge;
+      if (badgeEl == null && cache != null) return cache;
+      try {
+        const els = await ctx.dom.query(
+          "[data-media-page-header-progress-badge-progress]",
+        );
+        return await parseDomNumber(els?.[0]);
+      } catch {
+        return null;
+      }
+    };
+    return {
+      read,
+      setCache: (v) => {
+        cache = v;
+      },
+      clearCache: () => {
+        cache = null;
+      },
+    };
   }
   function hydrateResults() {
     const stored = getResults();
@@ -1381,6 +1405,14 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
   function isManualMatchConfirmDialog(html) {
     const h = html.toLowerCase();
     return h.includes("are you sure") && !h.includes("current mapping:");
+  }
+  async function runPool(items, size, work, stop) {
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length && !stop()) await work(items[next++]);
+    };
+    const n = Math.max(1, Math.min(size, items.length));
+    await Promise.all(Array.from({ length: n }, worker));
   }
   function isActiveProvider(pid, installed) {
     return pid !== "local-manga" && pid in installed;
@@ -1476,6 +1508,35 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     }
     return kind;
   }
+  var median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2
+      ? sorted[mid]
+      : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+  function suspiciousSources(latest, gap) {
+    const odd = new Set();
+    for (const [id, n] of latest) {
+      const others = latest.filter(([o]) => o !== id).map(([, v]) => v);
+      if (others.length >= 2 && n - median(others) > SUSPICIOUS_FACTOR * gap)
+        odd.add(id);
+    }
+    return odd.size * 2 >= latest.length ? new Set() : odd;
+  }
+  function countedSources(probes, installed, excluded, gap) {
+    const live = Object.values(probes).filter(
+      (p) =>
+        p.matched &&
+        isActiveProvider(p.provider, installed) &&
+        excluded[p.provider] == null,
+    );
+    const odd = suspiciousSources(
+      live.map((p) => [p.provider, p.latest]),
+      gap,
+    );
+    return { counted: live.filter((p) => !odd.has(p.provider)), odd };
+  }
   var WIRE_CS_PREFIX = "cs:";
   function toWireKey(mediaId, sources) {
     if (!isCustomSourceId(mediaId)) return String(mediaId);
@@ -1528,6 +1589,76 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const val = source[mid]?.[pid];
       if (val === undefined) continue;
       out[mid] = { ...(out[mid] ?? {}), [pid]: val };
+    }
+    return out;
+  }
+  function localOnlyPairs(maps) {
+    const probes = new Set();
+    const exclusions = new Set();
+    for (const [mid, inner] of Object.entries(maps.probes)) {
+      for (const [pid, p] of Object.entries(inner)) {
+        if (p?.errored === true) probes.add(`${mid}\x00${pid}`);
+      }
+    }
+    for (const [mid, inner] of Object.entries(maps.exclusions)) {
+      for (const [pid, rec] of Object.entries(inner)) {
+        const pin = maps.pins[mid]?.[pid];
+        const pinned = pin != null && pin.deletedAt == null;
+        if (rec?.reason === "error-found" && !pinned)
+          exclusions.add(`${mid}\x00${pid}`);
+      }
+    }
+    return { probes, exclusions };
+  }
+  function stripLocalOnly(maps) {
+    const lo = localOnlyPairs(maps);
+    return {
+      ...maps,
+      probes: omitCells(maps.probes, lo.probes),
+      exclusions: omitCells(maps.exclusions, lo.exclusions),
+    };
+  }
+  function purgeTombstones(maps, now, maxAgeMs) {
+    const old = (r) => r?.deletedAt != null && now - r.deletedAt > maxAgeMs;
+    const one = (m) => {
+      const out = {};
+      for (const [k, v] of Object.entries(m)) if (!old(v)) out[k] = v;
+      return out;
+    };
+    const two = (m) => {
+      const out = {};
+      for (const [k, v] of Object.entries(m)) out[k] = one(v);
+      return out;
+    };
+    const matches = {};
+    for (const [k, v] of Object.entries(maps.matches)) matches[k] = two(v);
+    return {
+      digest: one(maps.digest),
+      exclusions: two(maps.exclusions),
+      pins: two(maps.pins),
+      probes: two(maps.probes),
+      matches,
+    };
+  }
+  function keepLocalEdits(writeBack, before, after) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const level = (wb, b, a, depth) => {
+      const out2 = { ...wb };
+      for (const k of Object.keys(a)) {
+        if (same(a[k], b[k])) continue;
+        out2[k] =
+          depth > 1 ? level(wb[k] ?? {}, b[k] ?? {}, a[k], depth - 1) : a[k];
+      }
+      return out2;
+    };
+    const out = { ...writeBack };
+    for (const { section, level: depth } of SYNC_FILES) {
+      out[section] = level(
+        writeBack[section],
+        before[section],
+        after[section],
+        depth,
+      );
     }
     return out;
   }
@@ -1809,7 +1940,9 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     return info.id;
   }
   async function syncMsu(deps) {
-    const { maps: wireLocal, dropped } = toWireMaps(deps.local, deps.sources);
+    const now = deps.now ?? Date.now();
+    const local = purgeTombstones(deps.local, now, PURGE_AFTER_MS);
+    const { maps: wireLocal, dropped } = toWireMaps(local, deps.sources);
     if (dropped.length > 0) {
       deps.log.warn(
         `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref from push`,
@@ -1822,9 +1955,10 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       remoteFiles = {};
     }
     const remote = filesToWireMaps(remoteFiles);
-    const merged = mergeMaps(wireLocal, remote);
-    const mergedFiles = wireMapsToFiles(merged);
-    const remoteCanon = wireMapsToFiles(remote);
+    const purge = (m) => purgeTombstones(m, now, PURGE_AFTER_MS);
+    const mergedFiles = wireMapsToFiles(purge(mergeMaps(wireLocal, remote)));
+    const remoteCanon = wireMapsToFiles(purge(remote));
+    const merged = purge(mergeMaps(wireLocal, stripLocalOnly(remote)));
     const changed = {};
     for (const { section, file } of SYNC_FILES) {
       if (deps.pushSections && !deps.pushSections.has(section)) continue;
@@ -1845,7 +1979,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         `msu-sync: ${unresolved.length} remote key(s) not localizable on this instance`,
       );
     }
-    const writeBack = mergeLocalBack(deps.local, localized);
+    const writeBack = mergeLocalBack(local, localized);
     return { pushed, changedFiles, writeBack, dropped, unresolved };
   }
   function collectTitles(media) {
@@ -1898,12 +2032,12 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     const scanningProviders = ctx.state(null);
     const scanStatus = ctx.state(null);
     const probeCache = ctx.state(hydrateProbes());
-    function setProbes2(mediaId, probes) {
+    function setProbes2(mediaId, probes, persist = true) {
       const prev = probeCache.get()[mediaId] ?? {};
       const stamped = mergeProbeTimestamps(prev, probes, Date.now());
       const next = { ...probeCache.get(), [mediaId]: stamped };
       probeCache.set(next);
-      setProbes(next);
+      if (persist) setProbes(next);
     }
     const currentMediaId = ctx.state(0);
     const pendingConfirm = ctx.state(null);
@@ -1945,12 +2079,15 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
           setGistId: (id) => $storage.set(K_GIST_ID, id),
         });
         const fullLocal = snapshotLocalMaps();
+        const localOnly = localOnlyPairs(fullLocal);
+        const probePairs = new Set([...matchedPairs, ...localOnly.probes]);
         const res = await syncMsu({
           client,
           gistId,
           local: {
             ...fullLocal,
-            probes: omitCells(fullLocal.probes, matchedPairs),
+            probes: omitCells(fullLocal.probes, probePairs),
+            exclusions: omitCells(fullLocal.exclusions, localOnly.exclusions),
           },
           sources: getSources(),
           extIdForManifest: makeExtIdResolver(),
@@ -1959,12 +2096,18 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         });
         return {
           ...res,
+          before: fullLocal,
           writeBack: {
             ...res.writeBack,
             probes: reinjectCells(
               res.writeBack.probes,
               fullLocal.probes,
-              matchedPairs,
+              probePairs,
+            ),
+            exclusions: reinjectCells(
+              res.writeBack.exclusions,
+              fullLocal.exclusions,
+              localOnly.exclusions,
             ),
           },
         };
@@ -1978,7 +2121,9 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
           $storage.remove(K_GIST_ID);
           res = await roundTrip();
         }
-        writeLocalMaps(res.writeBack);
+        writeLocalMaps(
+          keepLocalEdits(res.writeBack, res.before, snapshotLocalMaps()),
+        );
         const now = Date.now();
         $storage.set(K_SYNCED_AT, now);
         syncedAt.set(now);
@@ -2145,10 +2290,10 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
             mediaId,
             provider,
           });
-          if (cached?.chapters?.length) return cached.chapters;
+          if (cached?.chapters?.length) return { chapters: cached.chapters };
         } catch {}
       }
-      if (!titles.length) return [];
+      if (!titles.length) return { chapters: [] };
       try {
         const c = await ctx.manga.getChapterContainer({
           mediaId,
@@ -2156,12 +2301,12 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
           titles,
           year,
         });
-        return c?.chapters ?? [];
+        return { chapters: c?.chapters ?? [] };
       } catch (e) {
         const msg = String(e?.message ?? e);
-        if (isNoMatchError(msg)) return [];
+        if (isNoMatchError(msg)) return { chapters: [] };
         log.warn(`fetch error (${provider}): ${msg}`);
-        return null;
+        return { chapters: null, error: msg };
       }
     }
     function buildResult(mediaId, media, read, gap, probes) {
@@ -2171,11 +2316,11 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const providerIds = Object.keys(providers).filter((p) =>
         isActiveProvider(p, providers),
       );
-      const matched = Object.values(probes).filter(
-        (p) =>
-          p.matched &&
-          isActiveProvider(p.provider, providers) &&
-          excluded[key]?.[p.provider] == null,
+      const { counted: matched } = countedSources(
+        probes,
+        providers,
+        excluded[key] ?? {},
+        gap,
       );
       const maxLatest = matched.reduce((m, p) => Math.max(m, p.latest), 0);
       const newSources = matched.filter(
@@ -2222,12 +2367,17 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const providerIds = Object.keys(providers).filter(
         (p) => p !== "local-manga",
       );
-      const excluded = getExcluded();
-      const pinnedForManga = getPinnedView()[key] ?? [];
+      const prevProbes = { ...(probeCache.get()[mediaId] ?? {}) };
+      const excludedNow = getExcluded()[key] ?? {};
+      const expired = new Set(
+        expiredAutoExclusions(excludedNow, getPinned()[key] ?? {}, Date.now()),
+      );
       await ctx.manga.emptyCache(mediaId);
       const probes = {};
-      const toScan = providerIds.filter((pid) => !isLive(excluded[key]?.[pid]));
-      const BATCH = Math.max(
+      const toScan = providerIds.filter(
+        (pid) => !isLive(excludedNow[pid]) || expired.has(pid),
+      );
+      const size = Math.max(
         1,
         Math.floor(Number($getUserPreference("parallelBatch") ?? "10")) || 10,
       );
@@ -2236,43 +2386,44 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const publishInflight = () =>
         scanningProviders.set({ mediaId, pids: [...inflight] });
       let done = 0;
-      for (let i = 0; i < toScan.length; i += BATCH) {
-        if (cancelRequested.get()) break;
-        const batch = toScan.slice(i, i + BATCH);
-        for (const pid of batch) inflight.add(pid);
-        publishInflight();
-        const fetched = await Promise.all(
-          batch.map(async (pid) => {
-            const chs = await readContainer(mediaId, pid, titles, year, true);
-            done++;
-            inflight.delete(pid);
-            scanProgress.set({ mediaId, done, total: toScan.length });
-            publishInflight();
-            return { pid, chs };
-          }),
-        );
-        for (const { pid, chs } of fetched) {
-          const probe = makeProbe(pid, providers[pid], chs);
+      await runPool(
+        toScan,
+        size,
+        async (pid) => {
+          inflight.add(pid);
+          publishInflight();
+          const { chapters, error } = await readContainer(
+            mediaId,
+            pid,
+            titles,
+            year,
+            true,
+          );
+          done++;
+          inflight.delete(pid);
+          scanProgress.set({ mediaId, done, total: toScan.length });
+          publishInflight();
+          const probe = makeProbe(pid, providers[pid], chapters, error);
           probes[pid] = probe;
-          if (!pinnedForManga.includes(pid)) {
-            const kind = classify(
-              read,
-              probe.latest,
-              probe.count,
-              probe.errored,
-              gap,
-            );
-            if (isBadKind(kind)) {
-              if (!excluded[key]) excluded[key] = {};
-              excluded[key][pid] = { reason: kind, updatedAt: Date.now() };
-              setExcluded(excluded);
-            }
+          const excluded = getExcluded();
+          const rec = judgeProbe(
+            excluded[key] ?? {},
+            getPinned()[key] ?? {},
+            probe,
+            prevProbes[pid],
+            read,
+            gap,
+            Date.now(),
+          );
+          if (rec) {
+            excluded[key] = { ...(excluded[key] ?? {}), [pid]: rec };
+            setExcluded(excluded);
           }
-        }
-        onProgress?.(probes);
-      }
+          if (done % size === 0 || done === toScan.length) onProgress?.(probes);
+        },
+        () => cancelRequested.get(),
+      );
       scanningProviders.set(null);
-      setExcluded(excluded);
       const result = buildResult(
         mediaId,
         {
@@ -2291,7 +2442,10 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       try {
         status.set("Loading collection…");
         const col = await ctx.manga.getCollection();
-        const entries = readingEntries(col);
+        const stored = getResults();
+        const entries = stalestFirst(readingEntries(col), (e) =>
+          Number(stored[String(e.mediaId ?? e.media?.id)]?.lastScannedAt ?? 0),
+        );
         if (!entries.length) {
           status.set("No manga in your reading list");
           return;
@@ -2306,7 +2460,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
           (Number($getUserPreference("ttlMinutes") ?? "60") || 60) * 60000;
         const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
         const now = Date.now();
-        const stored = getResults();
         const out = [...results.get()];
         const upsert = (row) => {
           const idx = out.findIndex((r) => r.mediaId === row.mediaId);
@@ -2371,7 +2524,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
             read,
             gap,
             (partialProbes) => {
-              setProbes2(mediaId, partialProbes);
+              setProbes2(mediaId, partialProbes, false);
               const partial = buildResult(
                 mediaId,
                 {
@@ -2634,14 +2787,18 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         detailRead.set(found.read);
         const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
         ctx.toast.info(`Checking sources for ${title}…`);
-        const { result } = await scanOneManga(
+        const merge = (probes2) => ({
+          ...probeCache.get()[mediaId],
+          ...probes2,
+        });
+        const { probes, result } = await scanOneManga(
           mediaId,
           found.media,
           found.read,
           gap,
-          (probes) =>
-            setProbes2(mediaId, { ...probeCache.get()[mediaId], ...probes }),
+          (partial) => setProbes2(mediaId, merge(partial), false),
         );
+        setProbes2(mediaId, merge(probes));
         syncRow(mediaId, result, String(found.status) === "CURRENT");
         ctx.toast.success(`${result.sources} sources have ${title}`);
       } catch {
@@ -2665,10 +2822,21 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         const titles = collectTitles(found.media);
         const year = found.media.startDate?.year;
         await ctx.manga.emptyCache(mediaId);
-        const chs = await readContainer(mediaId, provider, titles, year, true);
+        const { chapters, error } = await readContainer(
+          mediaId,
+          provider,
+          titles,
+          year,
+          true,
+        );
         scanProgress.set({ mediaId, done: 1, total: 1 });
         if (cancelRequested.get()) return;
-        const probe = makeProbe(provider, providers[provider] ?? provider, chs);
+        const probe = makeProbe(
+          provider,
+          providers[provider] ?? provider,
+          chapters,
+          error,
+        );
         const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
         const merged = {
           ...(probeCache.get()[mediaId] ?? {}),
@@ -2886,6 +3054,26 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const title = cur?.title || detailTitle.get() || "Manga";
       const read = cur?.read ?? detailRead.get();
       const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
+      const providers = ctx.manga.getProviders();
+      const { odd } = countedSources(
+        probeByProvider,
+        providers,
+        excludedForManga,
+        gap,
+      );
+      const probeWarn = (pid) => {
+        const p = probeByProvider[pid];
+        if (p?.errored && p.error)
+          return { label: "ⓘ", tooltip: String(p.error), intent: "alert" };
+        if (odd.has(pid))
+          return {
+            label: "⚠ #",
+            tooltip:
+              "Numbering runs far ahead of the other sources, left out of +N.",
+            intent: "warning",
+          };
+        return;
+      };
       const head = trayHeader(tray, {
         title,
         subtitle: read > 0 ? `Read c.${read}` : "Not started",
@@ -2947,7 +3135,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         ],
         { gap: 2, style: { alignItems: "center", justifyContent: "flex-end" } },
       );
-      const providers = ctx.manga.getProviders();
       const sourceStatus = (p) => {
         if (!p) return { label: "not scanned", intent: "gray" };
         if (!p.matched)
@@ -2966,7 +3153,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         return {
           title: name,
           status: sourceStatus(p),
-          warn: matchWarn(pid),
+          warn: matchWarn(pid) ?? probeWarn(pid),
           chapter: p?.matched ? p.latest : undefined,
           actions: [
             tray.tooltip(
@@ -3353,12 +3540,10 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       const excluded = getExcludedView()[key] ?? {};
       const matchesForManga = getMatches()[key] ?? {};
       const providers = ctx.manga.getProviders();
-      const items = Object.keys(probes)
-        .filter(
-          (pid) => isActiveProvider(pid, providers) && excluded[pid] == null,
-        )
-        .map((pid) => ({ pid, p: probes[pid] }))
-        .filter((x) => x.p?.matched && unreadChapters(read, x.p.latest) > 0)
+      const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
+      const items = countedSources(probes, providers, excluded, gap)
+        .counted.map((p) => ({ pid: p.provider, p }))
+        .filter((x) => unreadChapters(read, x.p.latest) > 0)
         .map((x) => ({
           pid: x.pid,
           name: String(providers[x.pid] ?? x.p.providerName ?? x.pid),

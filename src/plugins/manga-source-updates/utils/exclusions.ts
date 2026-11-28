@@ -1,4 +1,7 @@
-import type { ExcludedRecord, PinRecord } from "./types";
+import { classify, isBadKind } from "./classify";
+import { AUTO_RECHECK_DAYS } from "./constants";
+import { isLive } from "./store";
+import type { ExcludedRecord, PinRecord, ProviderProbe } from "./types";
 
 export type ExcludedMap = Record<string, Record<string, ExcludedRecord>>;
 export type PinnedMap = Record<string, Record<string, PinRecord>>;
@@ -43,4 +46,50 @@ export function clearedExclusions(
   }
 
   return { excluded: nextExcluded, pinned: nextPinned };
+}
+
+const DAY_MS = 86_400_000;
+
+const recheckDue = (rec: ExcludedRecord, now: number) =>
+  now - rec.updatedAt >= AUTO_RECHECK_DAYS * DAY_MS;
+
+// One manga's maps, read fresh by the caller: a snapshot from the scan's start
+// would clobber exclusions made while it ran, or synced in meanwhile.
+export function judgeProbe(
+  excluded: Record<string, ExcludedRecord>,
+  pinned: Record<string, PinRecord>,
+  probe: ProviderProbe,
+  prev: ProviderProbe | undefined,
+  read: number,
+  gap: number,
+  now: number,
+): ExcludedRecord | undefined {
+  const pid = probe.provider;
+  if (isLive(pinned[pid])) return undefined;
+  const kind = classify(read, probe.latest, probe.count, probe.errored, gap);
+  const rec = excluded[pid];
+  if (isLive(rec)) {
+    if (!recheckDue(rec, now)) return undefined;
+    return isBadKind(kind)
+      ? { reason: kind, updatedAt: now }
+      : { ...rec, updatedAt: now, deletedAt: now };
+  }
+  if (!isBadKind(kind)) return undefined;
+  // One failure may be the network; only a repeat says the source is broken.
+  if (kind === "error-found" && !prev?.errored) return undefined;
+  return { reason: kind, updatedAt: now };
+}
+
+export function expiredAutoExclusions(
+  excluded: Record<string, ExcludedRecord>,
+  pinned: Record<string, PinRecord>,
+  now: number,
+): string[] {
+  return Object.entries(excluded)
+    .filter(
+      ([pid, rec]) =>
+        isLive(rec) && !isLive(pinned[pid]) && recheckDue(rec, now),
+    )
+    .map(([pid]) => pid)
+    .sort();
 }

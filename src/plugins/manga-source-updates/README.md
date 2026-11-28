@@ -5,7 +5,7 @@
 # 🔎 Manga Source Updates
 
 ![Type](https://shieldcn.dev/badge/type-plugin-3b82f6.svg?variant=secondary)
-![Version](https://shieldcn.dev/badge/version-1.8.8-22c55e.svg?variant=secondary)
+![Version](https://shieldcn.dev/badge/version-1.9.0-22c55e.svg?variant=secondary)
 ![TypeScript](https://shieldcn.dev/badge/TypeScript.svg?logo=typescript&color=3178C6&variant=secondary)
 
 **Scans your reading list against every installed manga provider and tells you which sources have new chapters — now synced across your devices.**
@@ -34,9 +34,9 @@ This plugin re-checks your **CURRENT** list across *all* installed providers and
 | Per-source detail | A `⚙️` view: sources split **Available** / **Excluded**, each with rescan + exclude. |
 | On seanime's pages | 📚 button, chapter-list bar, and card badges — see [below](#-on-seanimes-pages). |
 | Live updates | Read a chapter → counts refresh instantly everywhere, no reopening. |
-| Smart auto-exclude | Non-matching, erroring, or far-behind sources are skipped next scan. |
+| Smart auto-exclude | Non-matching or far-behind sources are skipped next scan; an erroring one after two failed scans in a row. Auto-exclusions are rechecked after 7 days. |
 | Live progress panel | A draggable panel shows `X/Y + title` while a scan runs, on any screen. |
-| Cheap rescans | TTL skips recently-checked manga; parallel batches keep scans fast. |
+| Cheap rescans | TTL skips recently-checked manga; a pool of `parallelBatch` parallel reads keeps scans fast. |
 | Cross-device sync | Exclusions, pins, results, probes, matches — see [Sync](#-sync). |
 
 ---
@@ -84,12 +84,12 @@ Results also render in place, updating live as you read:
 Scanning is a UI action, not a hook — it all runs in the `$ui.register` callback:
 
 1. **Collect** every `CURRENT` entry from `ctx.manga.getCollection()`.
-2. **Fetch** each non-excluded provider fresh (parallel batches of `parallelBatch`), passing AniList titles for fuzzy-matching.
+2. **Fetch** each non-excluded provider fresh (`parallelBatch` at once, a slow one holding a single slot), passing AniList titles for fuzzy-matching. The manga scanned longest ago go first.
 3. **Classify** each source vs. your progress → `new` / `up-to-date` / `outdated` / `no match` / `error`.
-4. **Summarize** from the best (most-unread) source as `+N · M`.
-5. **Auto-exclude** sources that don't match, error, or sit `farBehindGap`+ behind — persisted for next scan.
+4. **Summarize** from the best (most-unread) source as `+N · M`. A source whose latest chapter runs more than 2 × `farBehindGap` above the median of the others is left out (shown as ⚠ # in the detail).
+5. **Auto-exclude**, judged as each source lands: no match or `farBehindGap`+ behind at once, a fetch error only on its second scan in a row. An auto-exclusion 7+ days old is probed again on the next scan of that manga, and dropped if the source recovered.
 
-Everything lives in `$storage`, so a reload shows the last scan instantly. Cost controls: **TTL** reuse (`ttlMinutes`), auto-exclude never re-fetches a bad source, `parallelBatch` concurrency, and **Cancel** keeps already-scanned results.
+Everything lives in `$storage`, so a reload shows the last scan instantly. Cost controls: **TTL** reuse (`ttlMinutes`), auto-exclude skips a bad source for a week, `parallelBatch` concurrency, and **Cancel** keeps already-scanned results.
 
 > [!NOTE]
 > There's **no per-manga selected provider** — seanime owns the reader's source choice; this plugin only *reports* which is furthest ahead.
@@ -110,7 +110,8 @@ Five local maps sync across your devices via one private GitHub Gist — one fil
 
 Every sync pulls and merges all five files in one request. Pushes are **selective** — an edit uploads only the file(s) it changed.
 
-- **Conflicts resolve automatically.** Each record carries `updatedAt`/`deletedAt`; the newest wins, deletes are tombstone-aware. No manual conflict UI.
+- **Conflicts resolve automatically.** Each record carries `updatedAt`/`deletedAt`; the newest wins, deletes are tombstone-aware. No manual conflict UI. Tombstones older than 90 days are dropped.
+- **Failures stay on their device.** A source can fail on one device and read fine on another, so a failed probe and an auto-exclusion for fetch errors never sync. An exclusion you made by hand does.
 - **Custom-source entries sync too**, keyed by a stable `manifestId:localId` (their `mediaId` is randomized per install).
 - **Auth:** *Connect GitHub* (browser Device Flow — enter a code, no token typed) or the `githubPat` field (PAT with `gist` scope). Device Flow wins if both are set.
 - **The gist is auto-discovered** by its `digest` file — created if missing, no link/unlink UI.

@@ -13,7 +13,7 @@ import scanPanelHtml from "../assets/scan-panel.html";
 import { readCardAttrs } from "../utils/card-dom";
 import { makeProbe, unreadChapters } from "../utils/chapters";
 import { classify, isBadKind, isNoMatchError } from "../utils/classify";
-import { readingEntries } from "../utils/collection";
+import { readingEntries, stalestFirst } from "../utils/collection";
 import {
   K_GIST_ID,
   K_OAUTH_TOKEN,
@@ -22,7 +22,11 @@ import {
   reasonIntent,
   reasonLabel,
 } from "../utils/constants";
-import { clearedExclusions } from "../utils/exclusions";
+import {
+  clearedExclusions,
+  expiredAutoExclusions,
+  judgeProbe,
+} from "../utils/exclusions";
 import { buildManifestExtIdIndex, probeExtId } from "../utils/ext-id";
 import { createHeaderProgressReader } from "../utils/header-progress";
 import { hydrateProbes, hydrateResults } from "../utils/hydrate";
@@ -40,6 +44,7 @@ import {
   tombstoneMatch,
   upsertMatch,
 } from "../utils/matches";
+import { runPool } from "../utils/pool";
 import { isActiveProvider, pruneInactiveProbes } from "../utils/providers";
 import { readSelectedProvider } from "../utils/selected-provider";
 import {
@@ -53,7 +58,6 @@ import {
   getExcluded,
   getExcludedView,
   getPinned,
-  getPinnedView,
   getResults,
   isLive,
   mergeProbeTimestamps,
@@ -64,8 +68,11 @@ import {
   snapshotLocalMaps,
   writeLocalMaps,
 } from "../utils/store";
+import { countedSources } from "../utils/suspicious";
 import {
   ensureGist,
+  keepLocalEdits,
+  localOnlyPairs,
   omitCells,
   reinjectCells,
   type SyncSection,
@@ -132,12 +139,15 @@ export const register = (ctx: $ui.Context) => {
     mediaId: number;
   } | null>(null);
   const probeCache = ctx.state<Record<number, ProbeMap>>(hydrateProbes());
-  function setProbes(mediaId: number, probes: ProbeMap) {
+  // A scan's live progress passes persist=false: writing the whole probes map
+  // per source made a list scan's storage cost grow with the square of its size.
+  function setProbes(mediaId: number, probes: ProbeMap, persist = true) {
     const prev = probeCache.get()[mediaId] ?? {};
     const stamped = mergeProbeTimestamps(prev, probes, Date.now());
     const next = { ...probeCache.get(), [mediaId]: stamped };
     probeCache.set(next);
-    persistProbes(next as Record<string, Record<string, ProviderProbe>>);
+    if (persist)
+      persistProbes(next as Record<string, Record<string, ProviderProbe>>);
   }
   // 0 = not on a manga entry page.
   const currentMediaId = ctx.state<number>(0);
@@ -209,12 +219,15 @@ export const register = (ctx: $ui.Context) => {
         setGistId: (id) => $storage.set(K_GIST_ID, id),
       });
       const fullLocal = snapshotLocalMaps();
+      const localOnly = localOnlyPairs(fullLocal);
+      const probePairs = new Set([...matchedPairs, ...localOnly.probes]);
       const res = await syncMsu({
         client,
         gistId,
         local: {
           ...fullLocal,
-          probes: omitCells(fullLocal.probes, matchedPairs),
+          probes: omitCells(fullLocal.probes, probePairs),
+          exclusions: omitCells(fullLocal.exclusions, localOnly.exclusions),
         },
         sources: getSources(),
         extIdForManifest: makeExtIdResolver(),
@@ -223,12 +236,18 @@ export const register = (ctx: $ui.Context) => {
       });
       return {
         ...res,
+        before: fullLocal,
         writeBack: {
           ...res.writeBack,
           probes: reinjectCells(
             res.writeBack.probes,
             fullLocal.probes,
-            matchedPairs,
+            probePairs,
+          ),
+          exclusions: reinjectCells(
+            res.writeBack.exclusions,
+            fullLocal.exclusions,
+            localOnly.exclusions,
           ),
         },
       };
@@ -246,7 +265,9 @@ export const register = (ctx: $ui.Context) => {
         res = await roundTrip();
       }
 
-      writeLocalMaps(res.writeBack);
+      writeLocalMaps(
+        keepLocalEdits(res.writeBack, res.before, snapshotLocalMaps()),
+      );
       const now = Date.now();
       $storage.set(K_SYNCED_AT, now);
       syncedAt.set(now);
@@ -440,20 +461,23 @@ export const register = (ctx: $ui.Context) => {
     titles: string[],
     year: number | undefined,
     skipCache = false,
-  ): Promise<$app.HibikeManga_ChapterDetails[] | null> {
+  ): Promise<{
+    chapters: $app.HibikeManga_ChapterDetails[] | null;
+    error?: string;
+  }> {
     if (!skipCache) {
       try {
         const cached = await ctx.manga.getChapterContainer({
           mediaId,
           provider,
         });
-        if (cached?.chapters?.length) return cached.chapters;
+        if (cached?.chapters?.length) return { chapters: cached.chapters };
       } catch {
         /* no cache / manual match */
       }
     }
 
-    if (!titles.length) return [];
+    if (!titles.length) return { chapters: [] };
 
     try {
       const c = await ctx.manga.getChapterContainer({
@@ -462,16 +486,16 @@ export const register = (ctx: $ui.Context) => {
         titles,
         year,
       });
-      return c?.chapters ?? [];
+      return { chapters: c?.chapters ?? [] };
     } catch (e) {
       // seanime throws for BOTH "no series matched" and a real fetch error; only
       // the message tells them apart, so a no-match isn't mislabeled "error".
       const msg = String((e as { message?: unknown })?.message ?? e);
-      if (isNoMatchError(msg)) return [];
+      if (isNoMatchError(msg)) return { chapters: [] };
       // SPIKE: log unmatched messages so NO_MATCH_RX can be widened from real
       // seanime output. Remove once the pattern is confirmed complete.
       log.warn(`fetch error (${provider}): ${msg}`);
-      return null;
+      return { chapters: null, error: msg };
     }
   }
 
@@ -489,11 +513,11 @@ export const register = (ctx: $ui.Context) => {
     const providerIds = Object.keys(providers).filter((p) =>
       isActiveProvider(p, providers),
     );
-    const matched = Object.values(probes).filter(
-      (p) =>
-        p.matched &&
-        isActiveProvider(p.provider, providers) &&
-        excluded[key]?.[p.provider] == null,
+    const { counted: matched } = countedSources(
+      probes,
+      providers,
+      excluded[key] ?? {},
+      gap,
     );
     const maxLatest = matched.reduce((m, p) => Math.max(m, p.latest), 0);
     // M in "+N · M" counts matched sources WITH unread chapters, not all matched.
@@ -541,8 +565,9 @@ export const register = (ctx: $ui.Context) => {
     if (up.changed) setSources(up.map);
   }
 
-  // Excluded sources are never re-fetched (the point of excluding). Each new
-  // auto-exclusion persists at once so the detail moves the row live.
+  // Excluded sources aren't re-fetched (the point of excluding), except auto
+  // ones old enough to recheck. Each probe is judged as it lands against the
+  // exclusions of that moment, so a change made mid-scan survives.
   async function scanOneManga(
     mediaId: number,
     media: $app.AL_BaseManga,
@@ -557,15 +582,19 @@ export const register = (ctx: $ui.Context) => {
     const providerIds = Object.keys(providers).filter(
       (p) => p !== "local-manga",
     );
-    const excluded = getExcluded();
-    const pinnedForManga = getPinnedView()[key] ?? [];
+    // Before anything overwrites them: the error-twice rule reads the last scan.
+    const prevProbes: ProbeMap = { ...(probeCache.get()[mediaId] ?? {}) };
+    const excludedNow = getExcluded()[key] ?? {};
+    const expired = new Set(
+      expiredAutoExclusions(excludedNow, getPinned()[key] ?? {}, Date.now()),
+    );
 
     await ctx.manga.emptyCache(mediaId);
     const probes: ProbeMap = {};
-    // Promise.all is safe here: readContainer is an async fn (a real Promise),
-    // unlike a raw Go-bound value in goja.
-    const toScan = providerIds.filter((pid) => !isLive(excluded[key]?.[pid]));
-    const BATCH = Math.max(
+    const toScan = providerIds.filter(
+      (pid) => !isLive(excludedNow[pid]) || expired.has(pid),
+    );
+    const size = Math.max(
       1,
       Math.floor(Number($getUserPreference("parallelBatch") ?? "10")) || 10,
     );
@@ -573,46 +602,51 @@ export const register = (ctx: $ui.Context) => {
     const inflight = new Set<string>();
     const publishInflight = () =>
       scanningProviders.set({ mediaId, pids: [...inflight] });
-    // Bumped per source, not per batch, or the panel jumps by BATCH and idles in
-    // between. goja runs continuations single-threaded, so `done++` needs no lock.
+    // goja runs continuations single-threaded, so `done++` needs no lock.
     let done = 0;
-    for (let i = 0; i < toScan.length; i += BATCH) {
-      if (cancelRequested.get()) break;
-      const batch = toScan.slice(i, i + BATCH);
-      for (const pid of batch) inflight.add(pid);
-      publishInflight();
-      const fetched = await Promise.all(
-        batch.map(async (pid) => {
-          const chs = await readContainer(mediaId, pid, titles, year, true);
-          done++;
-          inflight.delete(pid);
-          scanProgress.set({ mediaId, done, total: toScan.length });
-          publishInflight();
-          return { pid, chs };
-        }),
-      );
-      for (const { pid, chs } of fetched) {
-        const probe = makeProbe(pid, providers[pid], chs);
+    // runPool is an async fn (a real Promise), safe in goja unlike a raw
+    // Go-bound value.
+    await runPool(
+      toScan,
+      size,
+      async (pid) => {
+        inflight.add(pid);
+        publishInflight();
+        const { chapters, error } = await readContainer(
+          mediaId,
+          pid,
+          titles,
+          year,
+          true,
+        );
+        done++;
+        inflight.delete(pid);
+        scanProgress.set({ mediaId, done, total: toScan.length });
+        publishInflight();
+        const probe = makeProbe(pid, providers[pid], chapters, error);
         probes[pid] = probe;
-        if (!pinnedForManga.includes(pid)) {
-          const kind = classify(
-            read,
-            probe.latest,
-            probe.count,
-            probe.errored,
-            gap,
-          );
-          if (isBadKind(kind)) {
-            if (!excluded[key]) excluded[key] = {};
-            excluded[key][pid] = { reason: kind, updatedAt: Date.now() };
-            setExcludedMap(excluded);
-          }
+        // No await between this read and the write below.
+        const excluded = getExcluded();
+        const rec = judgeProbe(
+          excluded[key] ?? {},
+          getPinned()[key] ?? {},
+          probe,
+          prevProbes[pid],
+          read,
+          gap,
+          Date.now(),
+        );
+        if (rec) {
+          excluded[key] = { ...(excluded[key] ?? {}), [pid]: rec };
+          setExcludedMap(excluded);
         }
-      }
-      onProgress?.(probes);
-    }
+        // Every `size` sources, like the old batches: each call rebuilds the row
+        // from full $storage reads.
+        if (done % size === 0 || done === toScan.length) onProgress?.(probes);
+      },
+      () => cancelRequested.get(),
+    );
     scanningProviders.set(null);
-    setExcludedMap(excluded);
 
     const result = buildResult(
       mediaId,
@@ -633,7 +667,11 @@ export const register = (ctx: $ui.Context) => {
     try {
       status.set("Loading collection…");
       const col = await ctx.manga.getCollection();
-      const entries = readingEntries(col);
+      const stored = getResults();
+      // A cancelled scan then still reaches the manga that waited longest.
+      const entries = stalestFirst(readingEntries(col), (e) =>
+        Number(stored[String(e.mediaId ?? e.media?.id)]?.lastScannedAt ?? 0),
+      );
       if (!entries.length) {
         status.set("No manga in your reading list");
         return;
@@ -651,8 +689,6 @@ export const register = (ctx: $ui.Context) => {
         (Number($getUserPreference("ttlMinutes") ?? "60") || 60) * 60000;
       const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
       const now = Date.now();
-
-      const stored = getResults();
 
       // Updated in place, never wiped up front, so a cancel/crash keeps old rows.
       const out: MangaResult[] = [...results.get()];
@@ -725,7 +761,7 @@ export const register = (ctx: $ui.Context) => {
           read,
           gap,
           (partialProbes) => {
-            setProbes(mediaId, partialProbes);
+            setProbes(mediaId, partialProbes, false);
             const partial = buildResult(
               mediaId,
               {
@@ -1040,15 +1076,19 @@ export const register = (ctx: $ui.Context) => {
       const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
       ctx.toast.info(`Checking sources for ${title}…`);
 
-      const { result } = await scanOneManga(
+      // Merged onto the prior probes so sources don't blank to "not scanned".
+      const merge = (probes: ProbeMap) => ({
+        ...probeCache.get()[mediaId],
+        ...probes,
+      });
+      const { probes, result } = await scanOneManga(
         mediaId,
         found.media,
         found.read,
         gap,
-        // Merge onto the prior probes so sources don't blank to "not scanned".
-        (probes) =>
-          setProbes(mediaId, { ...probeCache.get()[mediaId], ...probes }),
+        (partial) => setProbes(mediaId, merge(partial), false),
       );
+      setProbes(mediaId, merge(probes));
 
       syncRow(mediaId, result, String(found.status) === "CURRENT");
 
@@ -1077,10 +1117,21 @@ export const register = (ctx: $ui.Context) => {
       const titles = collectTitles(found.media);
       const year = found.media.startDate?.year;
       await ctx.manga.emptyCache(mediaId);
-      const chs = await readContainer(mediaId, provider, titles, year, true);
+      const { chapters, error } = await readContainer(
+        mediaId,
+        provider,
+        titles,
+        year,
+        true,
+      );
       scanProgress.set({ mediaId, done: 1, total: 1 });
       if (cancelRequested.get()) return;
-      const probe = makeProbe(provider, providers[provider] ?? provider, chs);
+      const probe = makeProbe(
+        provider,
+        providers[provider] ?? provider,
+        chapters,
+        error,
+      );
       const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
       const merged = {
         ...(probeCache.get()[mediaId] ?? {}),
@@ -1324,6 +1375,26 @@ export const register = (ctx: $ui.Context) => {
     const title = cur?.title || detailTitle.get() || "Manga";
     const read = cur?.read ?? detailRead.get();
     const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
+    const providers = ctx.manga.getProviders();
+    const { odd } = countedSources(
+      probeByProvider,
+      providers,
+      excludedForManga,
+      gap,
+    );
+    const probeWarn = (pid: string): EntryListRow["warn"] => {
+      const p = probeByProvider[pid];
+      if (p?.errored && p.error)
+        return { label: "ⓘ", tooltip: String(p.error), intent: "alert" };
+      if (odd.has(pid))
+        return {
+          label: "⚠ #",
+          tooltip:
+            "Numbering runs far ahead of the other sources, left out of +N.",
+          intent: "warning",
+        };
+      return undefined;
+    };
 
     const head = trayHeader(tray, {
       title,
@@ -1388,8 +1459,6 @@ export const register = (ctx: $ui.Context) => {
       { gap: 2, style: { alignItems: "center", justifyContent: "flex-end" } },
     );
 
-    const providers = ctx.manga.getProviders();
-
     const sourceStatus = (
       p: ProviderProbe | undefined,
     ): { label: string; intent: $ui.BadgeComponentIntent } => {
@@ -1411,7 +1480,7 @@ export const register = (ctx: $ui.Context) => {
       return {
         title: name,
         status: sourceStatus(p),
-        warn: matchWarn(pid),
+        warn: matchWarn(pid) ?? probeWarn(pid),
         chapter: p?.matched ? p.latest : undefined,
         actions: [
           tray.tooltip(
@@ -1858,12 +1927,10 @@ export const register = (ctx: $ui.Context) => {
     const excluded = getExcludedView()[key] ?? {};
     const matchesForManga = getMatches()[key] ?? {};
     const providers = ctx.manga.getProviders();
-    const items = Object.keys(probes)
-      .filter(
-        (pid) => isActiveProvider(pid, providers) && excluded[pid] == null,
-      )
-      .map((pid) => ({ pid, p: probes[pid] }))
-      .filter((x) => x.p?.matched && unreadChapters(read, x.p.latest) > 0)
+    const gap = Number($getUserPreference("farBehindGap") ?? "10") || 10;
+    const items = countedSources(probes, providers, excluded, gap)
+      .counted.map((p) => ({ pid: p.provider, p }))
+      .filter((x) => unreadChapters(read, x.p.latest) > 0)
       .map((x) => ({
         pid: x.pid,
         name: String(providers[x.pid] ?? x.p.providerName ?? x.pid),

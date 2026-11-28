@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readingEntries } from "./collection";
+import { readingEntries, stalestFirst } from "./collection";
 
 describe("readingEntries", () => {
   test("keeps CURRENT entries with media only", () => {
@@ -21,5 +21,18 @@ describe("readingEntries", () => {
 
     const ids = readingEntries(col).map((e) => Number(e.mediaId));
     expect(ids).toEqual([1]);
+  });
+});
+
+describe("stalestFirst", () => {
+  test("never scanned first, then oldest, stable and without mutating", () => {
+    const es = [
+      { id: 1, t: 50 },
+      { id: 2, t: 0 },
+      { id: 3, t: 10 },
+      { id: 4, t: 0 },
+    ];
+    expect(stalestFirst(es, (e) => e.t).map((e) => e.id)).toEqual([2, 4, 3, 1]);
+    expect(es[0].id).toBe(1);
   });
 });
