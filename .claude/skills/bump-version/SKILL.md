@@ -1,7 +1,6 @@
 ---
 name: bump-version
-description: Release every extension whose built code.js changed — bump each version and write the changelog from the diff. Bumps manifest.json + the README version badge, synthesizes a Keep-a-Changelog entry into the extension's CHANGELOG.md (silent bump when the payload changed but behavior didn't), refreshes README feature/config tables and llms-full.txt when features changed, rebuilds, and offers the release commit. A shared _utils/_components fix re-inlines into several extensions' code.js, so it releases them all in one run. Use when the user asks to bump / release / cut a version, publish an update, or update the changelog.
-disable-model-invocation: true
+description: Release every extension whose built code.js changed — bump each version and write the changelog from the diff. Bumps manifest.json + the README version badge, synthesizes a Keep-a-Changelog entry into the extension's CHANGELOG.md (silent bump when the payload changed but behavior didn't), refreshes README feature/config tables and llms-full.txt when features changed, rebuilds, and offers the release commit. A shared _utils/_components fix re-inlines into several extensions' code.js, so it releases them all in one run. Use whenever an extension's code changed and is about to be committed, and when the user asks to bump / release / cut a version, publish an update, or update the changelog. The only correct way to change a version.
 ---
 
 # Bump an extension's version

@@ -28,12 +28,12 @@ noise.** A comment earns *inline* placement only if it explains why **this
 specific line** does something surprising. A comment that teaches how the
 runtime / build / architecture works *in general* — the kind of thing true of
 every extension in the repo — is **documentation, not a code comment**: it
-belongs in CLAUDE.md, not copied above each `init()`, `shared-lib.ts`, or hook.
-The tell is a multi-line essay atop a file restating a rule CLAUDE.md already
+belongs in AGENTS.md, not copied above each `init()`, `shared-lib.ts`, or hook.
+The tell is a multi-line essay atop a file restating a rule AGENTS.md already
 states ("callbacks run in separate goja runtimes, so must be self-contained…",
 "`$shared.define` must come before any hook…", "the build self-containerizes
 this file…"). **Cut it, or reduce it to a one-line pointer** (`// $shared
-factory (see CLAUDE.md "$shared")`). The trap is kept *where it bites*, not
+factory (see AGENTS.md "$shared")`). The trap is kept *where it bites*, not
 *where it is lectured*.
 
 ## 1. Decide scope
@@ -85,12 +85,12 @@ removed/improved/kept plus any judgment calls.
 - Is outdated/deprecated: refers to code, params, paths, UI fields, or behavior that no longer exist.
 - Is commented-out dead code.
 - Is obvious JSDoc: `@param name The name` on a `name: string`, or a one-line `/** The X. */` that just echoes the function name. Strip the boilerplate.
-- Restates a **repo-wide convention already documented in CLAUDE.md** as a general lesson rather than a site-local warning — the goja isolation / `$shared` / build-pipeline rules spelled out as a multi-line essay atop a `code.ts` / `shared-lib.ts` / hook. The rule lives in CLAUDE.md; an inline copy at each call site is noise. Cut it, or reduce to a one-line pointer (`see CLAUDE.md "$shared"`). See "Local warning vs. general lesson" above.
+- Restates a **repo-wide convention already documented in AGENTS.md** as a general lesson rather than a site-local warning — the goja isolation / `$shared` / build-pipeline rules spelled out as a multi-line essay atop a `code.ts` / `shared-lib.ts` / hook. The rule lives in AGENTS.md; an inline copy at each call site is noise. Cut it, or reduce to a one-line pointer (`see AGENTS.md "$shared"`). See "Local warning vs. general lesson" above.
 
 **KEEP** (rare — the comment must justify its own existence against the litmus test) only when it:
 - Explains a non-obvious **why** a competent reader could NOT reconstruct from the code: a design decision, tradeoff, ordering constraint, or workaround.
 - Warns of a gotcha, edge case, or invariant the code alone does not reveal and that getting wrong would break something.
-- Documents a goja-runtime trap, build-pipeline constraint, encoding/bit math, or seanime-internal behavior **as a pointed, site-local warning** — right where the code does the non-obvious thing (the `String()` coercion before *this* `===`, the `$storage` mirror for *this* state). A *general* explanation of how the runtime works is NOT this — that belongs in CLAUDE.md, so REMOVE it (see the REMOVE list and "Local warning vs. general lesson").
+- Documents a goja-runtime trap, build-pipeline constraint, encoding/bit math, or seanime-internal behavior **as a pointed, site-local warning** — right where the code does the non-obvious thing (the `String()` coercion before *this* `===`, the `$storage` mirror for *this* state). A *general* explanation of how the runtime works is NOT this — that belongs in AGENTS.md, so REMOVE it (see the REMOVE list and "Local warning vs. general lesson").
 - Is a `SPIKE:` marker (flags a value inferred from reverse-engineering) — never remove.
 - Is a `ponytail:` marker (names a deliberate simplification or a known ceiling + upgrade path) — never remove.
 - Is JSDoc on an exported helper whose description carries a real non-obvious fact — keep only that fact, drop the rest.
@@ -135,11 +135,11 @@ prose** — do not use it to rationalize keeping narration.
    be called on every hook path; `$sleep(0)` as the only yield primitive;
    `res.json()`/`res.text()` being synchronous; the `declare` class-field emit
    gotcha; the custom-source mediaId encode/decode arithmetic and the
-   `ext_custom_source_<id>|END|<url>` siteUrl prefix. CLAUDE.md is the source of
+   `ext_custom_source_<id>|END|<url>` siteUrl prefix. AGENTS.md is the source of
    truth for all of these. **Keep them as terse, site-local warnings — right
    where the trap bites.** When the SAME fact instead appears as a multi-line
    architecture essay in a `code.ts` / `shared-lib.ts` header (re-teaching a rule
-   CLAUDE.md already documents), that copy is noise: cut it to a one-line pointer.
+   AGENTS.md already documents), that copy is noise: cut it to a one-line pointer.
    The rule: the trap is kept where it bites, not where it is lectured.
 
 ## 4. Verify centrally (always, after all edits land)
