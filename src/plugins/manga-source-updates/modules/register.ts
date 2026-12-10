@@ -1587,6 +1587,57 @@ export const register = (ctx: $ui.Context) => {
     return tray.stack(joinDividers(tray, blocks), { gap: 3 });
   }
 
+  // Set before any ctx.effect/state write: seanime renders on its scheduler
+  // goroutine while register still runs, and a nil render fn throws.
+  tray.render(() => {
+    const pc = pendingConfirm.get();
+    if (pc) return renderGlobalConfirm(pc);
+    if (detailId.get() != null) return renderDetail();
+
+    const header = trayHeader(tray, {
+      subtitle: status.get() || "Detect new chapters across your reading list",
+      right: scanning.get()
+        ? [
+            tray.button("⌫ Cancel", {
+              onClick: "msu-cancel",
+              size: "sm",
+              intent: "alert-subtle",
+              disabled: cancelRequested.get(),
+            }),
+          ]
+        : [
+            // Stays enabled during a per-manga scan so rejectIfBusy can toast
+            // instead of the click silently doing nothing.
+            tray.button("↻ Scan", {
+              onClick: "msu-scan",
+              size: "sm",
+            }),
+            tray.dropdownMenu({
+              trigger: tray.button("⋮", {
+                size: "sm",
+                intent: "gray-subtle",
+              }),
+              items: [
+                tray.dropdownMenuItem(tray.span("↻ Force rescan"), {
+                  onClick: "msu-force",
+                }),
+                tray.dropdownMenuItem(tray.span("Clear exclusions"), {
+                  onClick: "msu-clear-excl",
+                  className: ALERT_MENU_ITEM_STYLE,
+                }),
+              ],
+            }),
+          ],
+    });
+    const blocks = [
+      header,
+      renderSyncSection(),
+      renderNewOn(),
+      renderResults(),
+    ];
+    return tray.stack(joinDividers(tray, blocks), { gap: 3 });
+  });
+
   ctx.effect(() => {
     const newCount = results.get().filter((r) => r.isNew).length;
     if (scanning.get()) {
@@ -2323,53 +2374,4 @@ export const register = (ctx: $ui.Context) => {
       ctx.toast.error(`Auto-sync schedule failed: ${(e as Error).message}`);
     }
   }
-
-  tray.render(() => {
-    const pc = pendingConfirm.get();
-    if (pc) return renderGlobalConfirm(pc);
-    if (detailId.get() != null) return renderDetail();
-
-    const header = trayHeader(tray, {
-      subtitle: status.get() || "Detect new chapters across your reading list",
-      right: scanning.get()
-        ? [
-            tray.button("⌫ Cancel", {
-              onClick: "msu-cancel",
-              size: "sm",
-              intent: "alert-subtle",
-              disabled: cancelRequested.get(),
-            }),
-          ]
-        : [
-            // Stays enabled during a per-manga scan so rejectIfBusy can toast
-            // instead of the click silently doing nothing.
-            tray.button("↻ Scan", {
-              onClick: "msu-scan",
-              size: "sm",
-            }),
-            tray.dropdownMenu({
-              trigger: tray.button("⋮", {
-                size: "sm",
-                intent: "gray-subtle",
-              }),
-              items: [
-                tray.dropdownMenuItem(tray.span("↻ Force rescan"), {
-                  onClick: "msu-force",
-                }),
-                tray.dropdownMenuItem(tray.span("Clear exclusions"), {
-                  onClick: "msu-clear-excl",
-                  className: ALERT_MENU_ITEM_STYLE,
-                }),
-              ],
-            }),
-          ],
-    });
-    const blocks = [
-      header,
-      renderSyncSection(),
-      renderNewOn(),
-      renderResults(),
-    ];
-    return tray.stack(joinDividers(tray, blocks), { gap: 3 });
-  });
 };

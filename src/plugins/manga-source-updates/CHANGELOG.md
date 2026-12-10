@@ -5,6 +5,11 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-09
+
+### Fixed
+- Opening seanime no longer raises "render function is not set": the tray's render function is now set before anything can trigger a render.
+
 ## [1.9.0] - 2026-11-28
 
 ### Added
