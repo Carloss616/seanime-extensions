@@ -193,16 +193,6 @@ export const register = (ctx: $ui.Context) => {
     { withInnerHTML: true, identifyChildren: true },
   );
 
-  ctx.screen.onNavigate((e) => {
-    const isManga = String(e.pathname ?? "").includes("/manga/");
-    const raw = isManga ? e.searchParams?.id : "";
-    const id = raw ? parseInt(String(raw), 10) : 0;
-    const mediaId = Number.isFinite(id) ? id : 0;
-    currentMediaId.set(mediaId);
-    if (mediaId > 0) refetchEntryPage();
-  });
-  ctx.screen.loadCurrent();
-
   const unlinkMedia = (id: number) => {
     removeMULink(id);
     ctx.toast.info("Link cleared");
@@ -709,4 +699,16 @@ export const register = (ctx: $ui.Context) => {
     if (detailId.get() != null) return renderEntryDetail();
     return renderLinkedList();
   });
+
+  // After tray.render: seanime renders on its scheduler goroutine while
+  // register still runs, and a state write before it hits a nil render fn.
+  ctx.screen.onNavigate((e) => {
+    const isManga = String(e.pathname ?? "").includes("/manga/");
+    const raw = isManga ? e.searchParams?.id : "";
+    const id = raw ? parseInt(String(raw), 10) : 0;
+    const mediaId = Number.isFinite(id) ? id : 0;
+    currentMediaId.set(mediaId);
+    if (mediaId > 0) refetchEntryPage();
+  });
+  ctx.screen.loadCurrent();
 };

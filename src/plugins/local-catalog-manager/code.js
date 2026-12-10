@@ -2340,31 +2340,6 @@ var register = (...args) => {
       }
       recomputeSyncPause();
     };
-    if ($storage.has(K_DRIFT_REMOTE)) {
-      const persistedDriftRemote = $storage.get(K_DRIFT_REMOTE) ?? [];
-      if (catalogsEqual(entries.get(), persistedDriftRemote)) {
-        pauseSync(null);
-      } else {
-        pendingDrift.set({
-          local: entries.get(),
-          remote: persistedDriftRemote,
-        });
-      }
-    }
-    if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
-      const persistedProgressRemote = $storage.get(K_PROGRESS_DRIFT_REMOTE);
-      if (persistedProgressRemote) {
-        const pd = diffProgress(progress.get(), persistedProgressRemote);
-        if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
-          pauseProgressSync(null);
-        } else {
-          pendingProgressDrift.set({
-            local: progress.get(),
-            remote: persistedProgressRemote,
-          });
-        }
-      }
-    }
     const busyAction = ctx.state("");
     const connecting = ctx.state(false);
     const deviceStart = ctx.state(null);
@@ -4085,81 +4060,6 @@ var register = (...args) => {
         ctx.toast.info("This entry is not from local-catalog.");
       }
     });
-    ctx.screen.onNavigate((e) => {
-      const id = e.searchParams?.id ? parseInt(e.searchParams.id, 10) : 0;
-      const local = id > 0 ? localIdFromMediaId2(id) : 0;
-      currentLocalId.set(local);
-      if (local > 0) {
-        pullProgressSilent("opened entry");
-      }
-    });
-    ctx.screen.loadCurrent();
-    ctx.effect(() => {
-      if (currentLocalId.get() > 0) pageBtn.mount();
-      else pageBtn.unmount();
-    }, [currentLocalId]);
-    const autoSync = ($getUserPreference("autoSync") ?? "false") === "true";
-    if (autoSync && hasToken()) {
-      const mins = Math.max(
-        5,
-        Number($getUserPreference("syncIntervalMinutes") ?? "30") || 30,
-      );
-      const expr =
-        mins < 60 ? `*/${mins} * * * *` : `0 */${Math.round(mins / 60)} * * *`;
-      try {
-        ctx.cron.add("lcm-auto-pull", expr, () => {
-          if (effectiveGistId()) {
-            reloadCatalog();
-            reloadProgress();
-          }
-        });
-        ctx.cron.start();
-      } catch (e) {
-        ctx.toast.error(`Auto-sync schedule failed: ${e.message}`);
-      }
-    }
-    tray.onOpen(() => {
-      progress.set(loadProgressDoc());
-      progressUpdated.set($storage.get(K_PROGRESS_UPDATED_AT) ?? 0);
-      (async () => {
-        try {
-          const collection = await ctx.manga.getCollection();
-          refreshLookupsFromCollection(collection);
-        } catch (e) {
-          log2.warn("mediaIdLookup refresh failed:", e);
-        }
-        if ($storage.get(K_EXT_ID) == null) {
-          try {
-            const result = await discoverExtId(extIdDeps());
-            if (result != null) {
-              try {
-                const fresh = await ctx.manga.getCollection();
-                refreshLookupsFromCollection(fresh);
-              } catch (_) {}
-            }
-          } catch (e) {
-            log2.warn("extId discovery failed:", e);
-          }
-        }
-        await pullProgressSilent("tray opened");
-        const local = currentLocalId.get();
-        if (
-          view.get() === "list" &&
-          local > 0 &&
-          entries.get().some((x) => x.id === local)
-        ) {
-          openForm(local);
-        }
-      })();
-    });
-    tray.onClose(() => {
-      bindingPrompt.set("");
-      localInfoExpanded.set(false);
-      orphansExpanded.set(false);
-      catalogJsonExpanded.set(false);
-      progressJsonExpanded.set(false);
-      disarmDelete();
-    });
     tray.render(() => {
       if (view.get() === "form") {
         return tray.stack(
@@ -4236,6 +4136,106 @@ var register = (...args) => {
         right,
       });
       return tray.stack(joinDividers(tray, [header, renderList()]), { gap: 3 });
+    });
+    if ($storage.has(K_DRIFT_REMOTE)) {
+      const persistedDriftRemote = $storage.get(K_DRIFT_REMOTE) ?? [];
+      if (catalogsEqual(entries.get(), persistedDriftRemote)) {
+        pauseSync(null);
+      } else {
+        pendingDrift.set({
+          local: entries.get(),
+          remote: persistedDriftRemote,
+        });
+      }
+    }
+    if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
+      const persistedProgressRemote = $storage.get(K_PROGRESS_DRIFT_REMOTE);
+      if (persistedProgressRemote) {
+        const pd = diffProgress(progress.get(), persistedProgressRemote);
+        if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
+          pauseProgressSync(null);
+        } else {
+          pendingProgressDrift.set({
+            local: progress.get(),
+            remote: persistedProgressRemote,
+          });
+        }
+      }
+    }
+    ctx.screen.onNavigate((e) => {
+      const id = e.searchParams?.id ? parseInt(e.searchParams.id, 10) : 0;
+      const local = id > 0 ? localIdFromMediaId2(id) : 0;
+      currentLocalId.set(local);
+      if (local > 0) {
+        pullProgressSilent("opened entry");
+      }
+    });
+    ctx.screen.loadCurrent();
+    ctx.effect(() => {
+      if (currentLocalId.get() > 0) pageBtn.mount();
+      else pageBtn.unmount();
+    }, [currentLocalId]);
+    const autoSync = ($getUserPreference("autoSync") ?? "false") === "true";
+    if (autoSync && hasToken()) {
+      const mins = Math.max(
+        5,
+        Number($getUserPreference("syncIntervalMinutes") ?? "30") || 30,
+      );
+      const expr =
+        mins < 60 ? `*/${mins} * * * *` : `0 */${Math.round(mins / 60)} * * *`;
+      try {
+        ctx.cron.add("lcm-auto-pull", expr, () => {
+          if (effectiveGistId()) {
+            reloadCatalog();
+            reloadProgress();
+          }
+        });
+        ctx.cron.start();
+      } catch (e) {
+        ctx.toast.error(`Auto-sync schedule failed: ${e.message}`);
+      }
+    }
+    tray.onOpen(() => {
+      progress.set(loadProgressDoc());
+      progressUpdated.set($storage.get(K_PROGRESS_UPDATED_AT) ?? 0);
+      (async () => {
+        try {
+          const collection = await ctx.manga.getCollection();
+          refreshLookupsFromCollection(collection);
+        } catch (e) {
+          log2.warn("mediaIdLookup refresh failed:", e);
+        }
+        if ($storage.get(K_EXT_ID) == null) {
+          try {
+            const result = await discoverExtId(extIdDeps());
+            if (result != null) {
+              try {
+                const fresh = await ctx.manga.getCollection();
+                refreshLookupsFromCollection(fresh);
+              } catch (_) {}
+            }
+          } catch (e) {
+            log2.warn("extId discovery failed:", e);
+          }
+        }
+        await pullProgressSilent("tray opened");
+        const local = currentLocalId.get();
+        if (
+          view.get() === "list" &&
+          local > 0 &&
+          entries.get().some((x) => x.id === local)
+        ) {
+          openForm(local);
+        }
+      })();
+    });
+    tray.onClose(() => {
+      bindingPrompt.set("");
+      localInfoExpanded.set(false);
+      orphansExpanded.set(false);
+      catalogJsonExpanded.set(false);
+      progressJsonExpanded.set(false);
+      disarmDelete();
     });
   };
   return register2(...args);

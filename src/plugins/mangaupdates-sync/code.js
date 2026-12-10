@@ -755,15 +755,6 @@ var register = (...args) => {
       },
       { withInnerHTML: true, identifyChildren: true },
     );
-    ctx.screen.onNavigate((e) => {
-      const isManga = String(e.pathname ?? "").includes("/manga/");
-      const raw = isManga ? e.searchParams?.id : "";
-      const id = raw ? parseInt(String(raw), 10) : 0;
-      const mediaId = Number.isFinite(id) ? id : 0;
-      currentMediaId.set(mediaId);
-      if (mediaId > 0) refetchEntryPage();
-    });
-    ctx.screen.loadCurrent();
     const unlinkMedia = (id) => {
       removeMULink(id);
       ctx.toast.info("Link cleared");
@@ -1222,6 +1213,15 @@ var register = (...args) => {
       if (detailId.get() != null) return renderEntryDetail();
       return renderLinkedList();
     });
+    ctx.screen.onNavigate((e) => {
+      const isManga = String(e.pathname ?? "").includes("/manga/");
+      const raw = isManga ? e.searchParams?.id : "";
+      const id = raw ? parseInt(String(raw), 10) : 0;
+      const mediaId = Number.isFinite(id) ? id : 0;
+      currentMediaId.set(mediaId);
+      if (mediaId > 0) refetchEntryPage();
+    });
+    ctx.screen.loadCurrent();
   };
   return register2(...args);
 };

@@ -672,36 +672,6 @@ export const register = (ctx: $ui.Context) => {
     recomputeSyncPause();
   };
 
-  // Restore from the drift remotes, not K_SYNC_PAUSED, so each kind restores
-  // independently.
-  if ($storage.has(K_DRIFT_REMOTE)) {
-    const persistedDriftRemote =
-      $storage.get<MangaCatalogEntry[]>(K_DRIFT_REMOTE) ?? [];
-    // Self-heal: a persisted drift whose remote now equals local is dead.
-    if (catalogsEqual(entries.get(), persistedDriftRemote)) {
-      pauseSync(null);
-    } else {
-      pendingDrift.set({ local: entries.get(), remote: persistedDriftRemote });
-    }
-  }
-  if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
-    const persistedProgressRemote = $storage.get<LocalProgress>(
-      K_PROGRESS_DRIFT_REMOTE,
-    );
-    if (persistedProgressRemote) {
-      // Self-heal, as for catalog drift above.
-      const pd = diffProgress(progress.get(), persistedProgressRemote);
-      if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
-        pauseProgressSync(null);
-      } else {
-        pendingProgressDrift.set({
-          local: progress.get(),
-          remote: persistedProgressRemote,
-        });
-      }
-    }
-  }
-
   // "" when idle. A click while busy short-circuits, so ops never queue.
   const busyAction = ctx.state<string>("");
   const connecting = ctx.state<boolean>(false);
@@ -2519,6 +2489,114 @@ export const register = (ctx: $ui.Context) => {
     }
   });
 
+  // Set before onNavigate/loadCurrent: seanime renders on its scheduler
+  // goroutine while register still runs, and a nil render fn throws.
+  tray.render(() => {
+    if (view.get() === "form") {
+      return tray.stack(
+        joinDividers(tray, [
+          renderFormHeader(),
+          renderFormProgressSection(),
+          renderForm(),
+        ]),
+        { gap: 3 },
+      );
+    }
+    const gid = effectiveGistId();
+    let right: unknown[];
+    if (hasToken()) {
+      const menuItems: unknown[] = gid
+        ? [
+            tray.dropdownMenuItem(tray.text("📋 Copy raw catalog URL"), {
+              onClick: "lcm-show-raw-url",
+            }),
+            tray.dropdownMenuItem(tray.text("🔓 Unlink gist"), {
+              onClick: "lcm-unlink-gist",
+            }),
+            tray.dropdownMenuItem(tray.text("⛔ Delete gist remotely…"), {
+              className: ALERT_MENU_ITEM_STYLE,
+              onClick: "lcm-binding-delete-open",
+            }),
+          ]
+        : [
+            tray.dropdownMenuItem(tray.text("＋ Create new gist"), {
+              onClick: "lcm-create-gist",
+            }),
+            tray.dropdownMenuItem(tray.text("🔗 Link existing gist…"), {
+              onClick: "lcm-binding-link-open",
+            }),
+          ];
+      right = [
+        gid
+          ? tray.badge("🔗 Linked", { intent: "success" })
+          : tray.badge("🔓 Not linked", { intent: "gray" }),
+        // Only catalog drift conflicts with binding ops; progress drift leaves the
+        // menu enabled.
+        tray.dropdownMenu({
+          trigger: tray.button("⋮", {
+            size: "sm",
+            intent: "gray-subtle",
+            disabled: !!pendingDrift.get(),
+          }),
+          items: menuItems,
+        }),
+      ];
+    } else {
+      // Reveals content (limitation note + JSON), not actions, so no ⋮ menu.
+      const expanded = localInfoExpanded.get();
+      right = [
+        tray.badge("💻 Device only", { intent: "gray" }),
+        tray.tooltip(
+          tray.button(expanded ? "△" : "⚠️", {
+            onClick: "lcm-toggle-local",
+            size: "sm",
+          }),
+          {
+            text: expanded
+              ? "Collapse local limitation"
+              : "Show local limitation",
+          },
+        ),
+      ];
+    }
+    const header = trayHeader(tray, {
+      subtitle: hasToken() ? "Gist mode" : "Local mode",
+      right,
+    });
+    return tray.stack(joinDividers(tray, [header, renderList()]), { gap: 3 });
+  });
+
+  // After tray.render, like onNavigate below: these restores write state.
+  // Restore from the drift remotes, not K_SYNC_PAUSED, so each kind restores
+  // independently.
+  if ($storage.has(K_DRIFT_REMOTE)) {
+    const persistedDriftRemote =
+      $storage.get<MangaCatalogEntry[]>(K_DRIFT_REMOTE) ?? [];
+    // Self-heal: a persisted drift whose remote now equals local is dead.
+    if (catalogsEqual(entries.get(), persistedDriftRemote)) {
+      pauseSync(null);
+    } else {
+      pendingDrift.set({ local: entries.get(), remote: persistedDriftRemote });
+    }
+  }
+  if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
+    const persistedProgressRemote = $storage.get<LocalProgress>(
+      K_PROGRESS_DRIFT_REMOTE,
+    );
+    if (persistedProgressRemote) {
+      // Self-heal, as for catalog drift above.
+      const pd = diffProgress(progress.get(), persistedProgressRemote);
+      if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
+        pauseProgressSync(null);
+      } else {
+        pendingProgressDrift.set({
+          local: progress.get(),
+          remote: persistedProgressRemote,
+        });
+      }
+    }
+  }
+
   ctx.screen.onNavigate((e) => {
     const id = e.searchParams?.id ? parseInt(e.searchParams.id, 10) : 0;
     const local = id > 0 ? localIdFromMediaId(id) : 0;
@@ -2610,80 +2688,5 @@ export const register = (ctx: $ui.Context) => {
     catalogJsonExpanded.set(false);
     progressJsonExpanded.set(false);
     disarmDelete();
-  });
-
-  tray.render(() => {
-    if (view.get() === "form") {
-      return tray.stack(
-        joinDividers(tray, [
-          renderFormHeader(),
-          renderFormProgressSection(),
-          renderForm(),
-        ]),
-        { gap: 3 },
-      );
-    }
-    const gid = effectiveGistId();
-    let right: unknown[];
-    if (hasToken()) {
-      const menuItems: unknown[] = gid
-        ? [
-            tray.dropdownMenuItem(tray.text("📋 Copy raw catalog URL"), {
-              onClick: "lcm-show-raw-url",
-            }),
-            tray.dropdownMenuItem(tray.text("🔓 Unlink gist"), {
-              onClick: "lcm-unlink-gist",
-            }),
-            tray.dropdownMenuItem(tray.text("⛔ Delete gist remotely…"), {
-              className: ALERT_MENU_ITEM_STYLE,
-              onClick: "lcm-binding-delete-open",
-            }),
-          ]
-        : [
-            tray.dropdownMenuItem(tray.text("＋ Create new gist"), {
-              onClick: "lcm-create-gist",
-            }),
-            tray.dropdownMenuItem(tray.text("🔗 Link existing gist…"), {
-              onClick: "lcm-binding-link-open",
-            }),
-          ];
-      right = [
-        gid
-          ? tray.badge("🔗 Linked", { intent: "success" })
-          : tray.badge("🔓 Not linked", { intent: "gray" }),
-        // Only catalog drift conflicts with binding ops; progress drift leaves the
-        // menu enabled.
-        tray.dropdownMenu({
-          trigger: tray.button("⋮", {
-            size: "sm",
-            intent: "gray-subtle",
-            disabled: !!pendingDrift.get(),
-          }),
-          items: menuItems,
-        }),
-      ];
-    } else {
-      // Reveals content (limitation note + JSON), not actions, so no ⋮ menu.
-      const expanded = localInfoExpanded.get();
-      right = [
-        tray.badge("💻 Device only", { intent: "gray" }),
-        tray.tooltip(
-          tray.button(expanded ? "△" : "⚠️", {
-            onClick: "lcm-toggle-local",
-            size: "sm",
-          }),
-          {
-            text: expanded
-              ? "Collapse local limitation"
-              : "Show local limitation",
-          },
-        ),
-      ];
-    }
-    const header = trayHeader(tray, {
-      subtitle: hasToken() ? "Gist mode" : "Local mode",
-      right,
-    });
-    return tray.stack(joinDividers(tray, [header, renderList()]), { gap: 3 });
   });
 };
