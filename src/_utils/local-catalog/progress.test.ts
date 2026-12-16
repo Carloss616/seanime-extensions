@@ -263,6 +263,55 @@ describe("serializeProgress", () => {
     expect(i2).toBeLessThan(i10);
   });
 
+  test("puts other apps' <source>:<id> keys after local ids, in a stable order", () => {
+    const entries: Record<string, MangaProgressEntry> = {
+      "mangaupdates:55808135203": { progress: 12, updatedAt: 1 },
+      "10": { updatedAt: 2 },
+      "mangadex:abc": { updatedAt: 3 },
+      "2": { updatedAt: 4 },
+    };
+    const keys = Object.keys(entries);
+    const permuted = [
+      keys,
+      [...keys].reverse(),
+      [keys[2], keys[0], keys[3], keys[1]],
+    ];
+    const outputs = permuted.map((order) => {
+      const manga: Record<string, MangaProgressEntry> = {};
+      for (const k of order) manga[k] = entries[k];
+      return serializeProgress({ version: 1, updatedAt: 0, manga, anime: {} });
+    });
+    expect(new Set(outputs).size).toBe(1);
+    expect(Object.keys(JSON.parse(outputs[0]).manga)).toEqual([
+      "2",
+      "10",
+      "mangadex:abc",
+      "mangaupdates:55808135203",
+    ]);
+  });
+
+  test("keeps fields it doesn't know, nested keys sorted", () => {
+    const doc = {
+      version: 1,
+      updatedAt: 0,
+      manga: {
+        "mangaupdates:1": {
+          updatedAt: 5,
+          progress: 3,
+          customLists: ["Favorites", "Later"],
+          trackers: { mangaupdates: "1", anilist: 99 },
+        },
+        "1": { updatedAt: 6, customLists: ["Favorites"] },
+      },
+      anime: {},
+    } as unknown as LocalProgress;
+    const s = serializeProgress(doc);
+    expect(s.indexOf('"anilist"')).toBeLessThan(
+      s.indexOf('"mangaupdates": "1"'),
+    );
+    expect(parseProgress(s, log)).toEqual(doc);
+  });
+
   test("omits un-rated score (0) — AniList treats 0 as un-rated/absent", () => {
     const doc: LocalProgress = {
       version: 1,

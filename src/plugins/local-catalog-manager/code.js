@@ -71,9 +71,29 @@ var onGetMangaCollection = (...args) => {
       anime: parseEntries(data.anime, log2, "anime"),
     };
   }
+  function compareProgressKeys(a, b) {
+    const na = Number(a);
+    const nb = Number(b);
+    const aNum = Number.isFinite(na);
+    const bNum = Number.isFinite(nb);
+    if (aNum && bNum) return na - nb;
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  function sortKeys(value) {
+    if (Array.isArray(value)) return value.map(sortKeys);
+    if (!value || typeof value !== "object") return value;
+    const obj = value;
+    const out = {};
+    for (const k of Object.keys(obj).sort()) {
+      if (obj[k] === null || obj[k] === undefined) continue;
+      out[k] = sortKeys(obj[k]);
+    }
+    return out;
+  }
   function serializeEntries(map) {
     const out = {};
-    const ids = Object.keys(map).sort((a, b) => Number(a) - Number(b));
+    const ids = Object.keys(map).sort(compareProgressKeys);
     for (const id of ids) {
       const e = map[id];
       const sorted = {};
@@ -81,7 +101,7 @@ var onGetMangaCollection = (...args) => {
         const val = e[k];
         if (val === null || val === undefined) continue;
         if (k === "score" && Number(val) === 0) continue;
-        sorted[k] = val;
+        sorted[k] = sortKeys(val);
       }
       out[id] = sorted;
     }
@@ -1670,9 +1690,29 @@ var register = (...args) => {
       anime: parseEntries(data.anime, log2, "anime"),
     };
   }
+  function compareProgressKeys(a, b) {
+    const na = Number(a);
+    const nb = Number(b);
+    const aNum = Number.isFinite(na);
+    const bNum = Number.isFinite(nb);
+    if (aNum && bNum) return na - nb;
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  function sortKeys(value) {
+    if (Array.isArray(value)) return value.map(sortKeys);
+    if (!value || typeof value !== "object") return value;
+    const obj = value;
+    const out = {};
+    for (const k of Object.keys(obj).sort()) {
+      if (obj[k] === null || obj[k] === undefined) continue;
+      out[k] = sortKeys(obj[k]);
+    }
+    return out;
+  }
   function serializeEntries(map) {
     const out = {};
-    const ids = Object.keys(map).sort((a, b) => Number(a) - Number(b));
+    const ids = Object.keys(map).sort(compareProgressKeys);
     for (const id of ids) {
       const e = map[id];
       const sorted = {};
@@ -1680,7 +1720,7 @@ var register = (...args) => {
         const val = e[k];
         if (val === null || val === undefined) continue;
         if (k === "score" && Number(val) === 0) continue;
-        sorted[k] = val;
+        sorted[k] = sortKeys(val);
       }
       out[id] = sorted;
     }
@@ -4559,9 +4599,29 @@ var sharedLib = (...args) => {
       anime: parseEntries(data.anime, log2, "anime"),
     };
   }
+  function compareProgressKeys(a, b) {
+    const na = Number(a);
+    const nb = Number(b);
+    const aNum = Number.isFinite(na);
+    const bNum = Number.isFinite(nb);
+    if (aNum && bNum) return na - nb;
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  function sortKeys(value) {
+    if (Array.isArray(value)) return value.map(sortKeys);
+    if (!value || typeof value !== "object") return value;
+    const obj = value;
+    const out = {};
+    for (const k of Object.keys(obj).sort()) {
+      if (obj[k] === null || obj[k] === undefined) continue;
+      out[k] = sortKeys(obj[k]);
+    }
+    return out;
+  }
   function serializeEntries(map) {
     const out = {};
-    const ids = Object.keys(map).sort((a, b) => Number(a) - Number(b));
+    const ids = Object.keys(map).sort(compareProgressKeys);
     for (const id of ids) {
       const e = map[id];
       const sorted = {};
@@ -4569,7 +4629,7 @@ var sharedLib = (...args) => {
         const val = e[k];
         if (val === null || val === undefined) continue;
         if (k === "score" && Number(val) === 0) continue;
-        sorted[k] = val;
+        sorted[k] = sortKeys(val);
       }
       out[id] = sorted;
     }

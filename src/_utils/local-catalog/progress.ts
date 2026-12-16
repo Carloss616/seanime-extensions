@@ -68,6 +68,32 @@ export function parseProgress(
   };
 }
 
+// Local ids ascending, then other apps' `<source>:<id>` keys: Number() of
+// those is NaN, which breaks a numeric sort's order.
+function compareProgressKeys(a: string, b: string): number {
+  const na = Number(a);
+  const nb = Number(b);
+  const aNum = Number.isFinite(na);
+  const bNum = Number.isFinite(nb);
+  if (aNum && bNum) return na - nb;
+  if (aNum !== bNum) return aNum ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Nested objects too: another app's fields (`trackers`) also come back from
+// $storage in random order.
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (!value || typeof value !== "object") return value;
+  const obj = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(obj).sort()) {
+    if (obj[k] === null || obj[k] === undefined) continue;
+    out[k] = sortKeys(obj[k]);
+  }
+  return out;
+}
+
 // Canonical key order: $storage's Go map order is random, and GitHub makes a
 // new gist revision for any body change, key order included. Stable bytes let
 // redundant pushes no-op.
@@ -75,7 +101,7 @@ function serializeEntries(
   map: Record<string, Record<string, unknown>>,
 ): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
-  const ids = Object.keys(map).sort((a, b) => Number(a) - Number(b));
+  const ids = Object.keys(map).sort(compareProgressKeys);
   for (const id of ids) {
     const e = map[id];
     const sorted: Record<string, unknown> = {};
@@ -85,7 +111,7 @@ function serializeEntries(
       // score 0: AniList's "un-rated"; emitting it adds phantom ratings.
       if (val === null || val === undefined) continue;
       if (k === "score" && Number(val) === 0) continue;
-      sorted[k] = val;
+      sorted[k] = sortKeys(val);
     }
     out[id] = sorted;
   }
