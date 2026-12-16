@@ -1010,6 +1010,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
   var K_OAUTH_TOKEN = "oauthToken";
   var K_GIST_ID = "gistId";
   var K_SYNCED_AT = "syncedAt";
+  var LOCAL_CATALOG_ID = "local-catalog";
   var SYNC_FILE_DIGEST = "seanime-msu-digest.json";
   var SYNC_FILE_EXCLUSIONS = "seanime-msu-exclusions.json";
   var SYNC_FILE_MATCHES = "seanime-msu-matches.json";
@@ -1537,10 +1538,17 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     return { counted: live.filter((p) => !odd.has(p.provider)), odd };
   }
   var WIRE_CS_PREFIX = "cs:";
-  function toWireKey(mediaId, sources) {
+  function toWireKey(mediaId, sources, inLocalCatalog) {
     if (!isCustomSourceId(mediaId)) return String(mediaId);
     const ref = sources[String(mediaId)];
     if (!ref || ref.deletedAt != null) return null;
+    if (
+      ref.manifestId === LOCAL_CATALOG_ID &&
+      inLocalCatalog &&
+      !inLocalCatalog(mediaId)
+    ) {
+      return null;
+    }
     return `${WIRE_CS_PREFIX}${stableCustomSourceKey(ref.manifestId, decodeLocalId(mediaId))}`;
   }
   function fromWireKey(key, extIdForManifest) {
@@ -1851,9 +1859,9 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     }
     return out;
   }
-  function toWireMaps(local, sources) {
+  function toWireMaps(local, sources, inLocalCatalog) {
     const dropped = new Set();
-    const key = (mediaId) => toWireKey(mediaId, sources);
+    const key = (mediaId) => toWireKey(mediaId, sources, inLocalCatalog);
     const maps = {
       digest: translateOneLevel(local.digest, key, dropped),
       exclusions: translateTwoLevel(local.exclusions, key, dropped),
@@ -1941,10 +1949,14 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
   async function syncMsu(deps) {
     const now = deps.now ?? Date.now();
     const local = purgeTombstones(deps.local, now, PURGE_AFTER_MS);
-    const { maps: wireLocal, dropped } = toWireMaps(local, deps.sources);
+    const { maps: wireLocal, dropped } = toWireMaps(
+      local,
+      deps.sources,
+      deps.inLocalCatalog,
+    );
     if (dropped.length > 0) {
       deps.log.warn(
-        `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref from push`,
+        `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref or entry from push`,
       );
     }
     let remoteFiles = {};
@@ -2066,6 +2078,21 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         return extId;
       };
     }
+    function makeLocalCatalogCheck() {
+      const cache = new Map();
+      return (mediaId) => {
+        let known = cache.get(mediaId);
+        if (known === undefined) {
+          try {
+            known = !!$anilist.getManga(mediaId);
+          } catch {
+            known = false;
+          }
+          cache.set(mediaId, known);
+        }
+        return known;
+      };
+    }
     let lastSilentFullAt = 0;
     const SILENT_SYNC_COOLDOWN_MS = 1e4;
     async function performSync(pushSections, reason, silent) {
@@ -2089,6 +2116,7 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
             exclusions: omitCells(fullLocal.exclusions, localOnly.exclusions),
           },
           sources: getSources(),
+          inLocalCatalog: makeLocalCatalogCheck(),
           extIdForManifest: makeExtIdResolver(),
           log,
           pushSections: pushSections ? new Set(pushSections) : undefined,

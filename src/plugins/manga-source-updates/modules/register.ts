@@ -196,6 +196,24 @@ export const register = (ctx: $ui.Context) => {
     };
   }
 
+  // The source throws for an id its catalog lacks; a failed lookup skips the
+  // id this sync, which only delays its push. Cached per run, like the above.
+  function makeLocalCatalogCheck(): (mediaId: number) => boolean {
+    const cache = new Map<number, boolean>();
+    return (mediaId: number) => {
+      let known = cache.get(mediaId);
+      if (known === undefined) {
+        try {
+          known = !!$anilist.getManga(mediaId);
+        } catch {
+          known = false;
+        }
+        cache.set(mediaId, known);
+      }
+      return known;
+    };
+  }
+
   let lastSilentFullAt = 0;
   const SILENT_SYNC_COOLDOWN_MS = 10_000;
 
@@ -230,6 +248,7 @@ export const register = (ctx: $ui.Context) => {
           exclusions: omitCells(fullLocal.exclusions, localOnly.exclusions),
         },
         sources: getSources(),
+        inLocalCatalog: makeLocalCatalogCheck(),
         extIdForManifest: makeExtIdResolver(),
         log,
         pushSections: pushSections ? new Set(pushSections) : undefined,

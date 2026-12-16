@@ -293,6 +293,25 @@ describe("toWireMaps / localizeWireMaps / mergeLocalBack", () => {
     expect(dropped).toEqual([encodeMediaId(7, 99)]);
   });
 
+  test("toWireMaps drops a local-catalog id the catalog no longer has", () => {
+    const stale = encodeMediaId(8, 3);
+    const refs: SourceMap = {
+      [String(stale)]: {
+        manifestId: "local-catalog",
+        localId: 3,
+        extId: 8,
+        updatedAt: 1,
+      },
+    };
+    const local: LocalMaps = {
+      ...emptyLocalMaps(),
+      digest: { [String(stale)]: { updatedAt: 1 } as never },
+    };
+    const { maps, dropped } = toWireMaps(local, refs, () => false);
+    expect(maps.digest).toEqual({});
+    expect(dropped).toEqual([stale]);
+  });
+
   test("localizeWireMaps maps wire keys back to this instance's mediaIds", () => {
     const maps: WireMaps = {
       ...emptyLocalMaps(),

@@ -474,9 +474,10 @@ function translateOneLevel<T>(
 export function toWireMaps(
   local: LocalMaps,
   sources: SourceMap,
+  inLocalCatalog?: (mediaId: number) => boolean,
 ): { maps: WireMaps; dropped: number[] } {
   const dropped = new Set<number>();
-  const key = (mediaId: number) => toWireKey(mediaId, sources);
+  const key = (mediaId: number) => toWireKey(mediaId, sources, inLocalCatalog);
   const maps: WireMaps = {
     digest: translateOneLevel(local.digest, key, dropped),
     exclusions: translateTwoLevel(local.exclusions, key, dropped),
@@ -595,6 +596,7 @@ export interface SyncDeps {
   gistId: string;
   local: LocalMaps; // raw, tombstones included
   sources: SourceMap;
+  inLocalCatalog?: (mediaId: number) => boolean;
   // Synchronous so the pure localize step can run inline.
   extIdForManifest: (manifestId: string, seedLocalId: number) => number | null;
   log: Console;
@@ -608,7 +610,7 @@ export interface SyncResult {
   pushed: boolean;
   changedFiles: string[];
   writeBack: LocalMaps;
-  dropped: number[]; // custom-source mediaIds with no ref, not pushed
+  dropped: number[]; // custom-source mediaIds with no ref or entry, not pushed
   unresolved: string[]; // remote keys not localizable here, not written back
 }
 
@@ -616,10 +618,14 @@ export async function syncMsu(deps: SyncDeps): Promise<SyncResult> {
   const now = deps.now ?? Date.now();
   // Local too: mergeLocalBack keeps digest keys the merge no longer carries.
   const local = purgeTombstones(deps.local, now, PURGE_AFTER_MS);
-  const { maps: wireLocal, dropped } = toWireMaps(local, deps.sources);
+  const { maps: wireLocal, dropped } = toWireMaps(
+    local,
+    deps.sources,
+    deps.inLocalCatalog,
+  );
   if (dropped.length > 0) {
     deps.log.warn(
-      `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref from push`,
+      `msu-sync: skipped ${dropped.length} custom-source id(s) with no source ref or entry from push`,
     );
   }
 

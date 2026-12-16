@@ -13,6 +13,8 @@ export const K_OAUTH_TOKEN = "oauthToken";
 export const K_GIST_ID = "gistId";
 export const K_SYNCED_AT = "syncedAt";
 
+export const LOCAL_CATALOG_ID = "local-catalog";
+
 // GitHub titles a gist with its alphabetically-first file, so the digest is
 // named to sort first. It's also the file ensureGist discovers and seeds by.
 export const SYNC_FILE_DIGEST = "seanime-msu-digest.json";

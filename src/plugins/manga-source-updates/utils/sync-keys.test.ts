@@ -41,6 +41,39 @@ describe("toWireKey", () => {
   });
 });
 
+describe("toWireKey with a local-catalog check", () => {
+  const mediaId = encodeMediaId(8, 3);
+  const sources: SourceMap = {
+    [String(mediaId)]: {
+      manifestId: "local-catalog",
+      localId: 3,
+      extId: 8,
+      updatedAt: 1,
+    },
+  };
+
+  test("an id the catalog no longer has → null", () => {
+    expect(toWireKey(mediaId, sources, () => false)).toBeNull();
+  });
+
+  test("an id still in the catalog → its wire key", () => {
+    expect(toWireKey(mediaId, sources, () => true)).toBe("cs:local-catalog:3");
+  });
+
+  test("other sources aren't checked", () => {
+    const other = encodeMediaId(7, 42);
+    const refs: SourceMap = {
+      [String(other)]: {
+        manifestId: "mangaupdates",
+        localId: 42,
+        extId: 7,
+        updatedAt: 1,
+      },
+    };
+    expect(toWireKey(other, refs, () => false)).toBe("cs:mangaupdates:42");
+  });
+});
+
 describe("fromWireKey", () => {
   const extIdForManifest = (m: string) => (m === "mangaupdates" ? 9 : null);
 

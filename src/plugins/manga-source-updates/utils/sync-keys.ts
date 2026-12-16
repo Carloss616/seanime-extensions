@@ -4,6 +4,7 @@ import {
   isCustomSourceId,
   stableCustomSourceKey,
 } from "../../../_utils/custom-source-id";
+import { LOCAL_CATALOG_ID } from "./constants";
 import type { SourceMap } from "./sources";
 
 // `cs:<manifestId>:<localId>`; manifest ids contain no ":", so one split after
@@ -12,11 +13,23 @@ export const WIRE_CS_PREFIX = "cs:";
 
 // A custom-source mediaId embeds this install's extId, which must never reach
 // the wire. Without a live K_SOURCES ref it returns null and the id is skipped
-// until the next scan records its ref.
-export function toWireKey(mediaId: number, sources: SourceMap): string | null {
+// until the next scan records its ref. A local-catalog id the catalog no
+// longer serves is skipped too, or a stale install pushes it back.
+export function toWireKey(
+  mediaId: number,
+  sources: SourceMap,
+  inLocalCatalog?: (mediaId: number) => boolean,
+): string | null {
   if (!isCustomSourceId(mediaId)) return String(mediaId);
   const ref = sources[String(mediaId)];
   if (!ref || ref.deletedAt != null) return null;
+  if (
+    ref.manifestId === LOCAL_CATALOG_ID &&
+    inLocalCatalog &&
+    !inLocalCatalog(mediaId)
+  ) {
+    return null;
+  }
   return `${WIRE_CS_PREFIX}${stableCustomSourceKey(ref.manifestId, decodeLocalId(mediaId))}`;
 }
 
