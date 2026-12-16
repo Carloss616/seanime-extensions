@@ -38,9 +38,8 @@ export function applyRemote(
     if (!isLocalKey(localIdStr)) continue;
     // seanime's updateEntry creates a missing custom-source entry, listed as
     // Planning when it has no status.
-    if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
-      continue;
-    }
+    const known = deps.inCollection?.(Number(localIdStr)) ?? false;
+    if (!canAddToSeanime(entry) && !known) continue;
     const before = local.manga[localIdStr];
     if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
     const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -49,12 +48,14 @@ export function applyRemote(
       log.warn(`orphan progress for localId ${localIdStr} (not in collection)`);
       continue;
     }
+    // A created entry saves an unset score/progress as nil, which crashes
+    // seanime's NewCollection; addMediaToCollection uses 0 too.
     deps.updateEntry(
       mediaId,
       entry.status,
       // updateEntry's scoreRaw takes the raw POINT_100 score we store.
-      entry.score,
-      entry.progress,
+      known ? entry.score : (entry.score ?? 0),
+      known ? entry.progress : (entry.progress ?? 0),
       undefined,
       undefined,
     );

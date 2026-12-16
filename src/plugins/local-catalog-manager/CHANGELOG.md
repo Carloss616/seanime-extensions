@@ -5,6 +5,11 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.3] - 2026-12-16
+
+### Fixed
+- Syncing gist progress for an unrated entry that wasn't in seanime's library yet created it with no score, which crashed seanime's manga library ("invalid memory address or nil pointer dereference" in `manga.NewCollection`). New entries now get a score and progress of 0, and entries already saved without them are repaired the next time the library loads.
+
 ## [2.5.2] - 2026-12-16
 
 ### Fixed

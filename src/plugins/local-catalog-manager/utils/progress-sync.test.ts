@@ -177,6 +177,29 @@ describe("applyRemote", () => {
     expect(calls.map((c) => c.mediaId)).toEqual([1001]);
   });
 
+  test("an entry it creates gets 0 for an unset score/progress; an existing one keeps them unset", () => {
+    const calls: UpdateCall[] = [];
+    const merged = doc({
+      "1": { status: "CURRENT", updatedAt: 10 },
+      "2": { status: "CURRENT", updatedAt: 10 },
+    });
+    applyRemote(merged, doc({}), {
+      updateEntry: fakeUpdate(calls),
+      mediaIdByLocalId: new Map([
+        [1, 1001],
+        [2, 1002],
+      ]),
+      inCollection: (id) => id === 1,
+    });
+    const existing = calls.find((c) => c.mediaId === 1001) as UpdateCall;
+    const created = calls.find((c) => c.mediaId === 1002) as UpdateCall;
+    expect([existing.scoreRaw, existing.progress]).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect([created.scoreRaw, created.progress]).toEqual([0, 0]);
+  });
+
   test("no entries → no calls, returns zeros", () => {
     const calls: UpdateCall[] = [];
     const res = applyRemote(doc({}), doc({}), {

@@ -1,4 +1,9 @@
-import { encodeMediaId } from "../../../_utils/custom-source-id";
+import {
+  decodeExtId,
+  decodeLocalId,
+  encodeMediaId,
+  isCustomSourceId,
+} from "../../../_utils/custom-source-id";
 import type { GistClient } from "../../../_utils/gist/client";
 import { parseCatalog } from "../../../_utils/local-catalog/catalog";
 import { CATALOG_FILES, pickFile } from "../../../_utils/local-catalog/files";
@@ -108,4 +113,48 @@ export function buildEncodedMediaIdLookup(
     }
   }
   return map;
+}
+
+function* ourEntries(
+  collection: $app.AL_MangaCollection | undefined,
+  extId: number,
+): Generator<{ mediaId: number; score: unknown; progress: unknown }> {
+  for (const l of collection?.MediaListCollection?.lists ?? []) {
+    for (const e of l.entries ?? []) {
+      const mediaId = Number(e.media?.id ?? e.id);
+      if (!isCustomSourceId(mediaId) || decodeExtId(mediaId) !== extId) {
+        continue;
+      }
+      yield { mediaId, score: e.score, progress: e.progress };
+    }
+  }
+}
+
+export function collectionLocalIds(
+  collection: $app.AL_MangaCollection | undefined,
+  extId: number,
+): Set<number> {
+  const ids = new Set<number>();
+  for (const e of ourEntries(collection, extId)) {
+    ids.add(decodeLocalId(e.mediaId));
+  }
+  return ids;
+}
+
+// Entries saved before applyRemote defaulted them: seanime's NewCollection
+// dereferences score and progress, so a nil one breaks the whole library.
+export function entriesWithUnsetFields(
+  collection: $app.AL_MangaCollection | undefined,
+  extId: number,
+): { mediaId: number; score: number; progress: number }[] {
+  const out: { mediaId: number; score: number; progress: number }[] = [];
+  for (const e of ourEntries(collection, extId)) {
+    if (e.score != null && e.progress != null) continue;
+    out.push({
+      mediaId: e.mediaId,
+      score: Number(e.score ?? 0),
+      progress: Number(e.progress ?? 0),
+    });
+  }
+  return out;
 }

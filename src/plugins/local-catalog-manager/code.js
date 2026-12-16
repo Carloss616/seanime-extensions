@@ -33,6 +33,15 @@ var onGetMangaCollection = (...args) => {
   }
   var EXT_ID_OFFSET = 2147483648;
   var LOCAL_ID_RANGE = 1099511627776;
+  function isCustomSourceId(mediaId) {
+    return mediaId >= EXT_ID_OFFSET;
+  }
+  function decodeLocalId(mediaId) {
+    return (mediaId - EXT_ID_OFFSET) % LOCAL_ID_RANGE;
+  }
+  function decodeExtId(mediaId) {
+    return Math.floor((mediaId - EXT_ID_OFFSET) / LOCAL_ID_RANGE);
+  }
   function encodeMediaId(extId, localId) {
     return EXT_ID_OFFSET + extId * LOCAL_ID_RANGE + localId;
   }
@@ -267,9 +276,8 @@ var onGetMangaCollection = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
-      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
-        continue;
-      }
+      const known = deps.inCollection?.(Number(localIdStr)) ?? false;
+      if (!canAddToSeanime(entry) && !known) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -283,8 +291,8 @@ var onGetMangaCollection = (...args) => {
       deps.updateEntry(
         mediaId,
         entry.status,
-        entry.score,
-        entry.progress,
+        known ? entry.score : (entry.score ?? 0),
+        known ? entry.progress : (entry.progress ?? 0),
         undefined,
         undefined,
       );
@@ -363,10 +371,41 @@ var onGetMangaCollection = (...args) => {
     }
     return map;
   }
+  function* ourEntries(collection, extId) {
+    for (const l of collection?.MediaListCollection?.lists ?? []) {
+      for (const e of l.entries ?? []) {
+        const mediaId = Number(e.media?.id ?? e.id);
+        if (!isCustomSourceId(mediaId) || decodeExtId(mediaId) !== extId) {
+          continue;
+        }
+        yield { mediaId, score: e.score, progress: e.progress };
+      }
+    }
+  }
+  function collectionLocalIds(collection, extId) {
+    const ids = new Set();
+    for (const e of ourEntries(collection, extId)) {
+      ids.add(decodeLocalId(e.mediaId));
+    }
+    return ids;
+  }
+  function entriesWithUnsetFields(collection, extId) {
+    const out = [];
+    for (const e of ourEntries(collection, extId)) {
+      if (e.score != null && e.progress != null) continue;
+      out.push({
+        mediaId: e.mediaId,
+        score: Number(e.score ?? 0),
+        progress: Number(e.progress ?? 0),
+      });
+    }
+    return out;
+  }
   var oauthToken = () => ($storage.get(K_OAUTH_TOKEN) ?? "").trim();
   var patToken = () => ($getUserPreference("githubToken") ?? "").trim();
   var syncToken = () => oauthToken() || patToken();
   var onGetMangaCollection2 = (event) => {
+    const collection = event.mangaCollection;
     (async () => {
       const {
         createLogger: createLogger2,
@@ -374,6 +413,30 @@ var onGetMangaCollection = (...args) => {
         parseProgress: parseProgress2,
       } = $shared.use(SHARED_LIB_NAME);
       const log2 = createLogger2();
+      const extId = $storage.get(K_EXT_ID);
+      try {
+        const broken =
+          extId == null ? [] : entriesWithUnsetFields(collection, extId);
+        if (broken.length > 0) {
+          for (const b of broken) {
+            wrapUpdateEntryWithSkip(b.mediaId, () => {
+              $anilist.updateEntry(
+                b.mediaId,
+                undefined,
+                b.score,
+                b.progress,
+                undefined,
+                undefined,
+              );
+            });
+          }
+          log2.warn(`filled unset score/progress on ${broken.length} entries`);
+          $anilist.refreshMangaCollection();
+          $app.invalidateClientQuery(["MANGA-get-manga-collection"]);
+        }
+      } catch (e) {
+        log2.warn("unset score/progress repair failed:", e);
+      }
       try {
         const lastAt = $store.get(STORE_SILENT_SYNC_AT) ?? 0;
         const now = Date.now();
@@ -385,7 +448,8 @@ var onGetMangaCollection = (...args) => {
         if ($storage.get(K_SYNC_PAUSED)) return;
         const client = new GistClient(token, fetch);
         const local = parseProgress2($storage.get(K_PROGRESS), log2);
-        const extId = $storage.get(K_EXT_ID);
+        const inCollection =
+          extId != null ? collectionLocalIds(collection, extId) : new Set();
         const result = await syncProgressRoundTrip({
           client,
           gistId,
@@ -398,6 +462,7 @@ var onGetMangaCollection = (...args) => {
             ? {
                 mediaIdByLocalId: (merged) =>
                   buildEncodedMediaIdLookup(merged, extId),
+                inCollection: (localId) => inCollection.has(localId),
                 updateEntry: (mediaId, status, scoreRaw, progress) => {
                   wrapUpdateEntryWithSkip(mediaId, () => {
                     $anilist.updateEntry(
@@ -2000,9 +2065,8 @@ var register = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
-      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
-        continue;
-      }
+      const known = deps.inCollection?.(Number(localIdStr)) ?? false;
+      if (!canAddToSeanime(entry) && !known) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -2016,8 +2080,8 @@ var register = (...args) => {
       deps.updateEntry(
         mediaId,
         entry.status,
-        entry.score,
-        entry.progress,
+        known ? entry.score : (entry.score ?? 0),
+        known ? entry.progress : (entry.progress ?? 0),
         undefined,
         undefined,
       );
@@ -2103,7 +2167,7 @@ var register = (...args) => {
       removeEntry,
       upsertEntry,
       validateEntry,
-      decodeLocalId,
+      decodeLocalId: decodeLocalId2,
       decodeExtId: decodeExtId2,
       encodeMediaId: encodeMediaId2,
       isCustomSourceId: isCustomSourceId2,
@@ -2201,7 +2265,7 @@ var register = (...args) => {
           const lookup = buildMediaIdLookup(
             collection,
             SOURCE_PREFIX,
-            decodeLocalId,
+            decodeLocalId2,
             { extId: $storage.get(K_EXT_ID) ?? undefined },
           );
           const res = applyRemote2(merged, progress.get(), {
@@ -2276,7 +2340,7 @@ var register = (...args) => {
       const lookup = buildMediaIdLookup(
         collection,
         SOURCE_PREFIX,
-        decodeLocalId,
+        decodeLocalId2,
         { extId: $storage.get(K_EXT_ID) ?? undefined },
       );
       const result = await syncProgressRoundTrip({
@@ -2547,7 +2611,7 @@ var register = (...args) => {
     function refreshLookupsFromCollection(collection) {
       const extId = $storage.get(K_EXT_ID) ?? undefined;
       mediaIdLookup.set(
-        buildMediaIdLookup(collection, SOURCE_PREFIX, decodeLocalId, {
+        buildMediaIdLookup(collection, SOURCE_PREFIX, decodeLocalId2, {
           extId,
         }),
       );
@@ -2564,7 +2628,7 @@ var register = (...args) => {
             isOurs = su.indexOf(SOURCE_PREFIX) === 0;
           }
           if (!isOurs) continue;
-          listData.set(decodeLocalId(mid), e.listData ?? {});
+          listData.set(decodeLocalId2(mid), e.listData ?? {});
         }
       }
       seanimeListDataLookup.set(listData);
@@ -2902,7 +2966,7 @@ var register = (...args) => {
           const lookup = buildMediaIdLookup(
             collection,
             SOURCE_PREFIX,
-            decodeLocalId,
+            decodeLocalId2,
             { extId: $storage.get(K_EXT_ID) ?? undefined },
           );
           const res = applyRemote2(resolved, drift.local, {
@@ -4333,7 +4397,7 @@ var register = (...args) => {
         isCustomSourceId: isCustomSourceId2,
         getManga: getMangaSafe,
         sourcePrefix: SOURCE_PREFIX,
-        decodeLocalId,
+        decodeLocalId: decodeLocalId2,
       });
     const pageBtn = ctx.action.newMangaPageButton({
       label: "\uD83D\uDDC2️",
@@ -5012,9 +5076,8 @@ var sharedLib = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
-      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
-        continue;
-      }
+      const known = deps.inCollection?.(Number(localIdStr)) ?? false;
+      if (!canAddToSeanime(entry) && !known) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -5028,8 +5091,8 @@ var sharedLib = (...args) => {
       deps.updateEntry(
         mediaId,
         entry.status,
-        entry.score,
-        entry.progress,
+        known ? entry.score : (entry.score ?? 0),
+        known ? entry.progress : (entry.progress ?? 0),
         undefined,
         undefined,
       );

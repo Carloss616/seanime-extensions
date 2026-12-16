@@ -12,6 +12,8 @@ import {
 import { wrapUpdateEntryWithSkip } from "../utils/progress-capture";
 import {
   buildEncodedMediaIdLookup,
+  collectionLocalIds,
+  entriesWithUnsetFields,
   syncProgressRoundTrip,
 } from "../utils/progress-roundtrip";
 import { syncToken } from "../utils/token";
@@ -20,10 +22,35 @@ import type { sharedLib } from "./shared-lib";
 // Fires on every collection fetch (library load, refresh/reload sources),
 // which makes it the silent cross-device sync trigger.
 export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
+  const collection = event.mangaCollection;
   void (async () => {
     const { createLogger, GistClient, parseProgress } =
       $shared.use<ReturnType<typeof sharedLib>>(SHARED_LIB_NAME);
     const log = createLogger();
+    const extId = $storage.get<number>(K_EXT_ID);
+    try {
+      const broken =
+        extId == null ? [] : entriesWithUnsetFields(collection, extId);
+      if (broken.length > 0) {
+        for (const b of broken) {
+          wrapUpdateEntryWithSkip(b.mediaId, () => {
+            $anilist.updateEntry(
+              b.mediaId,
+              undefined,
+              b.score,
+              b.progress,
+              undefined,
+              undefined,
+            );
+          });
+        }
+        log.warn(`filled unset score/progress on ${broken.length} entries`);
+        $anilist.refreshMangaCollection();
+        $app.invalidateClientQuery(["MANGA-get-manga-collection"]);
+      }
+    } catch (e) {
+      log.warn("unset score/progress repair failed:", e);
+    }
     try {
       const lastAt = $store.get<number>(STORE_SILENT_SYNC_AT) ?? 0;
       const now = Date.now();
@@ -35,7 +62,8 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
       if ($storage.get<boolean>(K_SYNC_PAUSED)) return;
       const client = new GistClient(token, fetch);
       const local = parseProgress($storage.get<LocalProgress>(K_PROGRESS), log);
-      const extId = $storage.get<number>(K_EXT_ID);
+      const inCollection =
+        extId != null ? collectionLocalIds(collection, extId) : new Set();
       const result = await syncProgressRoundTrip({
         client,
         gistId,
@@ -48,6 +76,7 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
           ? {
               mediaIdByLocalId: (merged: LocalProgress) =>
                 buildEncodedMediaIdLookup(merged, extId),
+              inCollection: (localId: number) => inCollection.has(localId),
               updateEntry: (
                 mediaId: number,
                 status: $app.AL_MediaListStatus | undefined,
