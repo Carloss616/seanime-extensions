@@ -5,6 +5,11 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.1] - 2026-12-16
+
+### Fixed
+- With an unresolved gist drift saved from a previous session, the plugin could sometimes fail to load on app start ("Panic in Register", missing from the tray). The drift is now restored without triggering a render while the plugin is still loading.
+
 ## [2.5.0] - 2026-12-15
 
 ### Added

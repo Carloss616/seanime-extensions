@@ -2400,8 +2400,27 @@ var register = (...args) => {
     }
     const entrySearch = ctx.state("");
     const fEntrySearch = ctx.fieldRef("");
-    const pendingDrift = ctx.state(null);
-    const pendingProgressDrift = ctx.state(null);
+    const persistedDriftRemote = $storage.has(K_DRIFT_REMOTE)
+      ? ($storage.get(K_DRIFT_REMOTE) ?? [])
+      : null;
+    const persistedProgressRemote = $storage.has(K_PROGRESS_DRIFT_REMOTE)
+      ? $storage.get(K_PROGRESS_DRIFT_REMOTE)
+      : null;
+    const progressDriftDead = (remote) => {
+      const pd = diffProgress(progress.get(), remote);
+      return pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0;
+    };
+    const pendingDrift = ctx.state(
+      persistedDriftRemote &&
+        !catalogsEqual(entries.get(), persistedDriftRemote)
+        ? { local: entries.get(), remote: persistedDriftRemote }
+        : null,
+    );
+    const pendingProgressDrift = ctx.state(
+      persistedProgressRemote && !progressDriftDead(persistedProgressRemote)
+        ? { local: progress.get(), remote: persistedProgressRemote }
+        : null,
+    );
     const hasDrift = () =>
       pendingDrift.get() !== null || pendingProgressDrift.get() !== null;
     const recomputeSyncPause = () => {
@@ -4236,30 +4255,9 @@ var register = (...args) => {
       });
       return tray.stack(joinDividers(tray, [header, renderList()]), { gap: 3 });
     });
-    if ($storage.has(K_DRIFT_REMOTE)) {
-      const persistedDriftRemote = $storage.get(K_DRIFT_REMOTE) ?? [];
-      if (catalogsEqual(entries.get(), persistedDriftRemote)) {
-        pauseSync(null);
-      } else {
-        pendingDrift.set({
-          local: entries.get(),
-          remote: persistedDriftRemote,
-        });
-      }
-    }
-    if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
-      const persistedProgressRemote = $storage.get(K_PROGRESS_DRIFT_REMOTE);
-      if (persistedProgressRemote) {
-        const pd = diffProgress(progress.get(), persistedProgressRemote);
-        if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
-          pauseProgressSync(null);
-        } else {
-          pendingProgressDrift.set({
-            local: progress.get(),
-            remote: persistedProgressRemote,
-          });
-        }
-      }
+    if (persistedDriftRemote && pendingDrift.get() === null) pauseSync(null);
+    if (persistedProgressRemote && pendingProgressDrift.get() === null) {
+      pauseProgressSync(null);
     }
     ctx.screen.onNavigate((e) => {
       const id = e.searchParams?.id ? parseInt(e.searchParams.id, 10) : 0;

@@ -628,14 +628,34 @@ export const register = (ctx: $ui.Context) => {
 
   // Two independent drifts after linking a gist with data on both sides.
   // Until resolved, all sync ops are blocked to avoid clobbering.
+  // Restored as initial values: a state.set here would render mid-register on
+  // another goroutine (AGENTS.md). A remote now equal to local is dead.
+  const persistedDriftRemote = $storage.has(K_DRIFT_REMOTE)
+    ? ($storage.get<MangaCatalogEntry[]>(K_DRIFT_REMOTE) ?? [])
+    : null;
+  const persistedProgressRemote = $storage.has(K_PROGRESS_DRIFT_REMOTE)
+    ? $storage.get<LocalProgress>(K_PROGRESS_DRIFT_REMOTE)
+    : null;
+  const progressDriftDead = (remote: LocalProgress) => {
+    const pd = diffProgress(progress.get(), remote);
+    return pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0;
+  };
   const pendingDrift = ctx.state<{
     local: MangaCatalogEntry[];
     remote: MangaCatalogEntry[];
-  } | null>(null);
+  } | null>(
+    persistedDriftRemote && !catalogsEqual(entries.get(), persistedDriftRemote)
+      ? { local: entries.get(), remote: persistedDriftRemote }
+      : null,
+  );
   const pendingProgressDrift = ctx.state<{
     local: LocalProgress;
     remote: LocalProgress;
-  } | null>(null);
+  } | null>(
+    persistedProgressRemote && !progressDriftDead(persistedProgressRemote)
+      ? { local: progress.get(), remote: persistedProgressRemote }
+      : null,
+  );
   // Also reads runtime state: K_SYNC_PAUSED (what the hooks read) may not be
   // written yet on the first drift transition.
   const hasDrift = () =>
@@ -2577,35 +2597,9 @@ export const register = (ctx: $ui.Context) => {
     return tray.stack(joinDividers(tray, [header, renderList()]), { gap: 3 });
   });
 
-  // After tray.render, like onNavigate below: these restores write state.
-  // Restore from the drift remotes, not K_SYNC_PAUSED, so each kind restores
-  // independently.
-  if ($storage.has(K_DRIFT_REMOTE)) {
-    const persistedDriftRemote =
-      $storage.get<MangaCatalogEntry[]>(K_DRIFT_REMOTE) ?? [];
-    // Self-heal: a persisted drift whose remote now equals local is dead.
-    if (catalogsEqual(entries.get(), persistedDriftRemote)) {
-      pauseSync(null);
-    } else {
-      pendingDrift.set({ local: entries.get(), remote: persistedDriftRemote });
-    }
-  }
-  if ($storage.has(K_PROGRESS_DRIFT_REMOTE)) {
-    const persistedProgressRemote = $storage.get<LocalProgress>(
-      K_PROGRESS_DRIFT_REMOTE,
-    );
-    if (persistedProgressRemote) {
-      // Self-heal, as for catalog drift above.
-      const pd = diffProgress(progress.get(), persistedProgressRemote);
-      if (pd.conflicts === 0 && pd.localOnly === 0 && pd.remoteOnly === 0) {
-        pauseProgressSync(null);
-      } else {
-        pendingProgressDrift.set({
-          local: progress.get(),
-          remote: persistedProgressRemote,
-        });
-      }
-    }
+  if (persistedDriftRemote && pendingDrift.get() === null) pauseSync(null);
+  if (persistedProgressRemote && pendingProgressDrift.get() === null) {
+    pauseProgressSync(null);
   }
 
   ctx.screen.onNavigate((e) => {
