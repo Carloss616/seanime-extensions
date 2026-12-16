@@ -1,7 +1,7 @@
 {
   "repo": "5rahim/seanime",
-  "ref": "a8e4b22d0cfabf540173d59dec232fbc1c835fbc",
-  "committedAt": "2026-07-21T09:55:00Z",
+  "ref": "d4d58b22fa690093da572083d163f60cc8725104",
+  "committedAt": "2026-11-21T09:08:01Z",
   "files": [
     {
       "src": "internal/extension_repo/goja_manga_test/manga-provider.d.ts",

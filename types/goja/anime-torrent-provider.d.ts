@@ -1,4 +1,4 @@
-// AUTO-SYNCED from 5rahim/seanime@a8e4b22 — do not edit. Regenerate with `bun run sync:types`.
+// AUTO-SYNCED from 5rahim/seanime@d4d58b2 — do not edit. Regenerate with `bun run sync:types`.
 declare type AnimeProviderSmartSearchFilter = "batch" | "episodeNumber" | "resolution" | "query" | "bestReleases"
 
 declare type AnimeProviderType = "main" | "special"
