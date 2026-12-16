@@ -11,10 +11,8 @@ import type { SourceMap } from "./sources";
 // the prefix is unambiguous, and the prefix can't collide with an AniList id.
 export const WIRE_CS_PREFIX = "cs:";
 
-// A custom-source mediaId embeds this install's extId, which must never reach
-// the wire. Without a live K_SOURCES ref it returns null and the id is skipped
-// until the next scan records its ref. A local-catalog id the catalog no
-// longer serves is skipped too, or a stale install pushes it back.
+// The mediaId embeds this install's extId, so it never reaches the wire; null
+// (no live ref, or a local-catalog id the catalog lost) skips it from the push.
 export function toWireKey(
   mediaId: number,
   sources: SourceMap,
