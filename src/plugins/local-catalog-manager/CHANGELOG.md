@@ -5,6 +5,19 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-15
+
+### Added
+- Works with gists whose files are named `local-catalog.json` and `local-catalog-progress.json`, as anipoex names them. The older `seanime-local-*` names still work, and each write goes to whichever file the gist has. New gists get the new names.
+
+### Changed
+- New catalog entries get a random id instead of the next number, so ids from anipoex and seanime never collide.
+
+### Fixed
+- Progress entries anipoex adds for other sources, and fields such as custom lists, are kept on every sync, including when a drift is resolved as Local.
+- A gist that can't be read no longer counts as empty: the write after it used to drop entries this device hadn't seen.
+- A progress entry with no status is no longer added to the library as Planning.
+
 ## [2.4.2] - 2026-12-09
 
 ### Fixed
