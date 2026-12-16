@@ -26,7 +26,7 @@ describe("buildEncodedMediaIdLookup", () => {
   });
 });
 
-describe("collection entries of this extId", () => {
+describe("custom-source collection entries", () => {
   const collection = {
     MediaListCollection: {
       lists: [
@@ -51,15 +51,16 @@ describe("collection entries of this extId", () => {
     expect([...collectionLocalIds(collection, 7)]).toEqual([1, 2]);
   });
 
-  test("entriesWithUnsetFields fills only nil fields, only for this extId", () => {
-    expect(entriesWithUnsetFields(collection, 7)).toEqual([
-      { mediaId: encodeMediaId(7, 2), score: 0, progress: 1 },
+  test("entriesWithUnsetFields fills only the nil fields, of any custom-source", () => {
+    expect(entriesWithUnsetFields(collection)).toEqual([
+      { mediaId: encodeMediaId(7, 2), score: 0, progress: undefined },
+      { mediaId: encodeMediaId(8, 3), score: 0, progress: 0 },
     ]);
   });
 
   test("tolerates a missing collection", () => {
     expect(collectionLocalIds(undefined, 7).size).toBe(0);
-    expect(entriesWithUnsetFields(undefined, 7)).toEqual([]);
+    expect(entriesWithUnsetFields(undefined)).toEqual([]);
   });
 });
 

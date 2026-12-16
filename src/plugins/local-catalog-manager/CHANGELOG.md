@@ -5,6 +5,11 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.4] - 2026-12-16
+
+### Fixed
+- The repair from 2.5.3 skipped broken entries when the custom-source's id had changed since the plugin saved it (after a reinstall, for example), so the library kept crashing. It now fills a nil score or progress on any custom-source entry, leaving the fields that are set untouched, and one entry that fails no longer stops the rest.
+
 ## [2.5.3] - 2026-12-16
 
 ### Fixed

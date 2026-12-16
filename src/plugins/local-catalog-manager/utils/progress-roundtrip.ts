@@ -115,14 +115,15 @@ export function buildEncodedMediaIdLookup(
   return map;
 }
 
-function* ourEntries(
+function* customSourceEntries(
   collection: $app.AL_MangaCollection | undefined,
-  extId: number,
+  extId?: number,
 ): Generator<{ mediaId: number; score: unknown; progress: unknown }> {
   for (const l of collection?.MediaListCollection?.lists ?? []) {
     for (const e of l.entries ?? []) {
       const mediaId = Number(e.media?.id ?? e.id);
-      if (!isCustomSourceId(mediaId) || decodeExtId(mediaId) !== extId) {
+      if (!isCustomSourceId(mediaId)) continue;
+      if (extId !== undefined && decodeExtId(mediaId) !== extId) {
         continue;
       }
       yield { mediaId, score: e.score, progress: e.progress };
@@ -135,25 +136,24 @@ export function collectionLocalIds(
   extId: number,
 ): Set<number> {
   const ids = new Set<number>();
-  for (const e of ourEntries(collection, extId)) {
+  for (const e of customSourceEntries(collection, extId)) {
     ids.add(decodeLocalId(e.mediaId));
   }
   return ids;
 }
 
-// Entries saved before applyRemote defaulted them: seanime's NewCollection
-// dereferences score and progress, so a nil one breaks the whole library.
+// Any custom-source's, not just ours (a stale K_EXT_ID would miss them):
+// seanime's NewCollection dereferences both, so one nil breaks the library.
 export function entriesWithUnsetFields(
   collection: $app.AL_MangaCollection | undefined,
-  extId: number,
-): { mediaId: number; score: number; progress: number }[] {
-  const out: { mediaId: number; score: number; progress: number }[] = [];
-  for (const e of ourEntries(collection, extId)) {
+): { mediaId: number; score?: number; progress?: number }[] {
+  const out: { mediaId: number; score?: number; progress?: number }[] = [];
+  for (const e of customSourceEntries(collection)) {
     if (e.score != null && e.progress != null) continue;
     out.push({
       mediaId: e.mediaId,
-      score: Number(e.score ?? 0),
-      progress: Number(e.progress ?? 0),
+      score: e.score == null ? 0 : undefined,
+      progress: e.progress == null ? 0 : undefined,
     });
   }
   return out;

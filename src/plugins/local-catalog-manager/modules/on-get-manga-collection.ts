@@ -29,10 +29,9 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
     const log = createLogger();
     const extId = $storage.get<number>(K_EXT_ID);
     try {
-      const broken =
-        extId == null ? [] : entriesWithUnsetFields(collection, extId);
-      if (broken.length > 0) {
-        for (const b of broken) {
+      let fixed = 0;
+      for (const b of entriesWithUnsetFields(collection)) {
+        try {
           wrapUpdateEntryWithSkip(b.mediaId, () => {
             $anilist.updateEntry(
               b.mediaId,
@@ -43,8 +42,13 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
               undefined,
             );
           });
+          fixed++;
+        } catch (e) {
+          log.warn(`couldn't fill score/progress of ${b.mediaId}:`, e);
         }
-        log.warn(`filled unset score/progress on ${broken.length} entries`);
+      }
+      if (fixed > 0) {
+        log.warn(`filled unset score/progress on ${fixed} entries`);
         $anilist.refreshMangaCollection();
         $app.invalidateClientQuery(["MANGA-get-manga-collection"]);
       }

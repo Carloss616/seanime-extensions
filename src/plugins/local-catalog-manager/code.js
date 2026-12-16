@@ -371,11 +371,12 @@ var onGetMangaCollection = (...args) => {
     }
     return map;
   }
-  function* ourEntries(collection, extId) {
+  function* customSourceEntries(collection, extId) {
     for (const l of collection?.MediaListCollection?.lists ?? []) {
       for (const e of l.entries ?? []) {
         const mediaId = Number(e.media?.id ?? e.id);
-        if (!isCustomSourceId(mediaId) || decodeExtId(mediaId) !== extId) {
+        if (!isCustomSourceId(mediaId)) continue;
+        if (extId !== undefined && decodeExtId(mediaId) !== extId) {
           continue;
         }
         yield { mediaId, score: e.score, progress: e.progress };
@@ -384,19 +385,19 @@ var onGetMangaCollection = (...args) => {
   }
   function collectionLocalIds(collection, extId) {
     const ids = new Set();
-    for (const e of ourEntries(collection, extId)) {
+    for (const e of customSourceEntries(collection, extId)) {
       ids.add(decodeLocalId(e.mediaId));
     }
     return ids;
   }
-  function entriesWithUnsetFields(collection, extId) {
+  function entriesWithUnsetFields(collection) {
     const out = [];
-    for (const e of ourEntries(collection, extId)) {
+    for (const e of customSourceEntries(collection)) {
       if (e.score != null && e.progress != null) continue;
       out.push({
         mediaId: e.mediaId,
-        score: Number(e.score ?? 0),
-        progress: Number(e.progress ?? 0),
+        score: e.score == null ? 0 : undefined,
+        progress: e.progress == null ? 0 : undefined,
       });
     }
     return out;
@@ -415,10 +416,9 @@ var onGetMangaCollection = (...args) => {
       const log2 = createLogger2();
       const extId = $storage.get(K_EXT_ID);
       try {
-        const broken =
-          extId == null ? [] : entriesWithUnsetFields(collection, extId);
-        if (broken.length > 0) {
-          for (const b of broken) {
+        let fixed = 0;
+        for (const b of entriesWithUnsetFields(collection)) {
+          try {
             wrapUpdateEntryWithSkip(b.mediaId, () => {
               $anilist.updateEntry(
                 b.mediaId,
@@ -429,8 +429,13 @@ var onGetMangaCollection = (...args) => {
                 undefined,
               );
             });
+            fixed++;
+          } catch (e) {
+            log2.warn(`couldn't fill score/progress of ${b.mediaId}:`, e);
           }
-          log2.warn(`filled unset score/progress on ${broken.length} entries`);
+        }
+        if (fixed > 0) {
+          log2.warn(`filled unset score/progress on ${fixed} entries`);
           $anilist.refreshMangaCollection();
           $app.invalidateClientQuery(["MANGA-get-manga-collection"]);
         }
