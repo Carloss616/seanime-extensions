@@ -31,13 +31,12 @@ export async function syncProgressRoundTrip(deps: {
   /** When true, merge + push only — no applyRemote (e.g. extId not cached yet). */
   skipApply?: boolean;
 }): Promise<ProgressRoundTripResult> {
-  let remoteStr = "";
-  try {
-    remoteStr = await deps.client.getGistFile(deps.gistId, deps.filename);
-  } catch (_) {
-    remoteStr = "";
-  }
-  const remote = parseProgress(remoteStr, deps.log);
+  // No catch: a failed read taken as an empty file would push this device's
+  // doc alone and drop the entries other devices or apps added.
+  const remote = parseProgress(
+    await deps.client.getGistFile(deps.gistId, deps.filename),
+    deps.log,
+  );
   const merged = mergeProgress(deps.local, remote, deps.now);
   const res =
     deps.skipApply || !deps.updateEntry

@@ -91,6 +91,7 @@ export const register = (ctx: $ui.Context) => {
     applyRemote,
     detectOrphans,
     pruneOrphans,
+    keepOtherAppsEntries,
     pullProgress,
     pushProgress,
     parseProgress,
@@ -975,7 +976,10 @@ export const register = (ctx: $ui.Context) => {
       if (mode === "merge") {
         resolved = mergeProgress(drift.local, drift.remote, now);
       } else if (mode === "local") {
-        resolved = { ...drift.local, updatedAt: now };
+        resolved = {
+          ...keepOtherAppsEntries(drift.local, drift.remote),
+          updatedAt: now,
+        };
       } else {
         resolved = { ...drift.remote, updatedAt: now };
       }

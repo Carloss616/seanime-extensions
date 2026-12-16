@@ -32,6 +32,7 @@ export function applyRemote(
   let applied = 0;
   let skipped = 0;
   for (const [localIdStr, entry] of Object.entries(merged.manga)) {
+    if (!isLocalKey(localIdStr)) continue;
     const before = local.manga[localIdStr];
     if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
     const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -114,6 +115,38 @@ export function pruneOrphans(
   return cleaned;
 }
 
+// `<source>:<id>` keys belong to another app sharing the gist; they never map
+// to a seanime entry, so the extension only carries them along.
+export function isLocalKey(key: string): boolean {
+  return Number.isFinite(Number(key));
+}
+
+// A drift resolved as "Local" still keeps another app's entries, newest copy
+// wins: seanime never edits them, so the device's copy has no claim.
+export function keepOtherAppsEntries(
+  local: LocalProgress,
+  remote: LocalProgress,
+): LocalProgress {
+  const manga = { ...local.manga };
+  for (const [k, v] of Object.entries(remote.manga)) {
+    if (isLocalKey(k)) continue;
+    const mine = manga[k];
+    if (!mine || (v.updatedAt ?? 0) > (mine.updatedAt ?? 0))
+      manga[k] = { ...v };
+  }
+  return { ...local, manga };
+}
+
+// Throws when the gist can't be read: treating that as an empty file made the
+// next PATCH drop every entry this device hadn't seen.
+async function readRemote(
+  client: GistClient,
+  gistId: string,
+  filename: string,
+): Promise<LocalProgress> {
+  return parseProgress(await client.getGistFile(gistId, filename), log);
+}
+
 export async function pushProgress(
   client: GistClient,
   gistId: string,
@@ -121,13 +154,7 @@ export async function pushProgress(
   local: LocalProgress,
   now: number,
 ): Promise<LocalProgress> {
-  let remoteStr = "";
-  try {
-    remoteStr = await client.getGistFile(gistId, filename);
-  } catch (_) {
-    remoteStr = "";
-  }
-  const remote = parseProgress(remoteStr, log);
+  const remote = await readRemote(client, gistId, filename);
   const merged = mergeProgress(local, remote, now);
   await client.updateGistFile(gistId, filename, serializeProgress(merged));
   return merged;
@@ -140,13 +167,7 @@ export async function pullProgress(
   local: LocalProgress,
   now: number,
 ): Promise<LocalProgress> {
-  let remoteStr = "";
-  try {
-    remoteStr = await client.getGistFile(gistId, filename);
-  } catch (_) {
-    remoteStr = "";
-  }
-  const remote = parseProgress(remoteStr, log);
+  const remote = await readRemote(client, gistId, filename);
   return mergeProgress(local, remote, now);
 }
 
@@ -201,22 +222,39 @@ export async function handlePostUpdate(
     return "persist-local-only";
   }
 
+  let remote: LocalProgress;
+  try {
+    remote = await readRemote(client, gistId, filename);
+  } catch (e) {
+    // Without a cached entry the gist may hold another device's: keep nothing
+    // local, so the next sync restores it instead of overwriting it.
+    if (local.manga[key]) {
+      local.manga[key] = merge(local.manga[key]);
+      local.updatedAt = now;
+      persistLocal(local, now);
+    }
+    throw e;
+  }
+  const remoteEntry = remote.manga[key];
+
   if (local.manga[key]) {
-    local.manga[key] = merge(local.manga[key]);
+    // From the gist's copy when it's newer: the other app may have changed
+    // fields seanime doesn't carry (customLists) since this device's last pull.
+    const l = local.manga[key];
+    const newer =
+      remoteEntry && (remoteEntry.updatedAt ?? 0) > (l.updatedAt ?? 0)
+        ? remoteEntry
+        : l;
+    local.manga[key] = merge(newer);
     local.updatedAt = now;
     persistLocal(local, now);
-    await pushProgress(client, gistId, filename, local, now);
+    // The gist's fields seanime lacks (another device's status) go in too.
+    if (newer !== l) applyToSeanime(local.manga[key]);
+    const merged = mergeProgress(local, remote, now);
+    await client.updateGistFile(gistId, filename, serializeProgress(merged));
     return "push";
   }
 
-  let remoteStr = "";
-  try {
-    remoteStr = await client.getGistFile(gistId, filename);
-  } catch (_) {
-    remoteStr = "";
-  }
-  const remote = parseProgress(remoteStr, log);
-  const remoteEntry = remote.manga[key];
   if (remoteEntry) {
     const restored: MangaProgressEntry = { ...remoteEntry };
     local.manga[key] = restored;
@@ -229,6 +267,7 @@ export async function handlePostUpdate(
   local.manga[key] = merge(undefined);
   local.updatedAt = now;
   persistLocal(local, now);
-  await pushProgress(client, gistId, filename, local, now);
+  const merged = mergeProgress(local, remote, now);
+  await client.updateGistFile(gistId, filename, serializeProgress(merged));
   return "push-new";
 }

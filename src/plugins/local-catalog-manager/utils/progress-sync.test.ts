@@ -5,6 +5,7 @@ import {
   buildMediaIdLookup,
   detectOrphans,
   handlePostUpdate,
+  keepOtherAppsEntries,
   pruneOrphans,
   pullProgress,
   pushProgress,
@@ -155,6 +156,20 @@ describe("applyRemote", () => {
     expect(calls[0].mediaId).toBe(1001);
   });
 
+  test("carries other apps' <source>:<id> entries without applying or counting them", () => {
+    const calls: UpdateCall[] = [];
+    const merged = doc({
+      "1": { progress: 1, updatedAt: 10 },
+      "mangaupdates:55808135203": { progress: 9, updatedAt: 10 },
+    });
+    const res = applyRemote(merged, doc({}), {
+      updateEntry: fakeUpdate(calls),
+      mediaIdByLocalId: new Map([[1, 1001]]),
+    });
+    expect(res).toEqual({ applied: 1, skipped: 0 });
+    expect(calls.map((c) => c.mediaId)).toEqual([1001]);
+  });
+
   test("no entries → no calls, returns zeros", () => {
     const calls: UpdateCall[] = [];
     const res = applyRemote(doc({}), doc({}), {
@@ -198,6 +213,38 @@ describe("pruneOrphans", () => {
     expect(Object.keys(cleaned.manga)).toEqual(["1"]);
     expect(cleaned.updatedAt).toBe(5000);
     expect(local.manga["99"]).toBeDefined();
+  });
+});
+
+describe("keepOtherAppsEntries", () => {
+  test("adds the gist's <source>:<id> entries the device lacks, nothing else", () => {
+    const local = doc({ "1": { progress: 1, updatedAt: 10 } });
+    const remote = doc({
+      "1": { progress: 5, updatedAt: 20 },
+      "2": { progress: 2, updatedAt: 20 },
+      "mangaupdates:7": { progress: 7, updatedAt: 20 },
+    });
+    const out = keepOtherAppsEntries(local, remote);
+    expect(out.manga).toEqual({
+      "1": { progress: 1, updatedAt: 10 },
+      "mangaupdates:7": { progress: 7, updatedAt: 20 },
+    });
+    expect(local.manga["mangaupdates:7"]).toBeUndefined();
+  });
+  test("the newer copy of such an entry wins", () => {
+    const older = { progress: 7, updatedAt: 20 };
+    const newer = { progress: 8, customLists: ["Favorites"], updatedAt: 40 };
+    const key = "mangaupdates:7";
+    expect(
+      keepOtherAppsEntries(doc({ [key]: older }), doc({ [key]: newer })).manga[
+        key
+      ],
+    ).toEqual(newer);
+    expect(
+      keepOtherAppsEntries(doc({ [key]: newer }), doc({ [key]: older })).manga[
+        key
+      ],
+    ).toEqual(newer);
   });
 });
 
@@ -276,6 +323,24 @@ describe("pushProgress", () => {
     const pushed = JSON.parse(fake.updateCalls[0].content) as LocalProgress;
     expect(pushed.manga["1"].progress).toBe(1);
     expect(pushed.updatedAt).toBe(500);
+  });
+});
+
+describe("pushProgress read failure", () => {
+  test("throws and never writes when the gist can't be read", async () => {
+    let wrote = false;
+    const client = {
+      async getGistFile() {
+        throw new Error("offline");
+      },
+      async updateGistFile() {
+        wrote = true;
+      },
+    } as unknown as GistClient;
+    await expect(
+      pushProgress(client, "GID", "progress.json", doc({}), 1),
+    ).rejects.toThrow("offline");
+    expect(wrote).toBe(false);
   });
 });
 
@@ -468,9 +533,96 @@ describe("handlePostUpdate", () => {
       progress: 1,
       updatedAt: 1000,
     });
-    // 1 GET for the absent check + 1 GET inside pushProgress + 1 PUT.
-    expect(deps.fake.getCalls.length).toBeGreaterThanOrEqual(1);
+    expect(deps.fake.getCalls).toHaveLength(1);
     expect(deps.fake.updateCalls).toHaveLength(1);
     expect(deps.restoreCalls).toHaveLength(0);
+  });
+
+  test("cache present → starts from the gist's newer entry, keeping its customLists", async () => {
+    const local: LocalProgress = {
+      version: 1,
+      updatedAt: 5,
+      manga: { "1": { status: "CURRENT", progress: 3, updatedAt: 5 } },
+      anime: {},
+    };
+    const deps = makeDeps(
+      {
+        "progress.json": JSON.stringify({
+          version: 1,
+          updatedAt: 50,
+          manga: {
+            "1": {
+              status: "CURRENT",
+              progress: 3,
+              customLists: ["Favorites"],
+              updatedAt: 50,
+            },
+            "mangaupdates:7": { progress: 7, updatedAt: 40 },
+          },
+        }),
+      },
+      local,
+    );
+    await handlePostUpdate({
+      mediaId: 2147483649,
+      localId: 1,
+      payload: { progress: 4 },
+      now: 1000,
+      local: deps.local,
+      client: deps.fake as unknown as GistClient,
+      gistId: "GID",
+      filename: "progress.json",
+      applyToSeanime: deps.applyToSeanime,
+      persistLocal: deps.persistLocal,
+    });
+    const pushed = JSON.parse(deps.fake.updateCalls[0].content);
+    expect(pushed.manga["1"]).toEqual({
+      status: "CURRENT",
+      progress: 4,
+      customLists: ["Favorites"],
+      updatedAt: 1000,
+    });
+    expect(pushed.manga["mangaupdates:7"]).toEqual({
+      progress: 7,
+      updatedAt: 40,
+    });
+    expect(deps.fake.getCalls).toHaveLength(1);
+    // seanime gets the gist's fields too, not just this event's progress.
+    expect(deps.restoreCalls).toEqual([
+      { status: "CURRENT", scoreRaw: undefined, progress: 4 },
+    ]);
+  });
+
+  test("a failed gist read writes nothing; only a cached entry is saved locally", async () => {
+    const failing = {
+      async getGistFile() {
+        throw new Error("offline");
+      },
+      async updateGistFile() {
+        throw new Error("must not write");
+      },
+    } as unknown as GistClient;
+    const run = (local: LocalProgress) => {
+      const deps = makeDeps({}, local);
+      const done = handlePostUpdate({
+        mediaId: 2147483649,
+        localId: 1,
+        payload: { progress: 4 },
+        now: 1000,
+        local: deps.local,
+        client: failing,
+        gistId: "GID",
+        filename: "progress.json",
+        applyToSeanime: deps.applyToSeanime,
+        persistLocal: deps.persistLocal,
+      });
+      return { done, deps };
+    };
+    const cached = run(doc({ "1": { progress: 3, updatedAt: 5 } }));
+    await expect(cached.done).rejects.toThrow("offline");
+    expect(cached.deps.persistCalls[0].doc.manga["1"].progress).toBe(4);
+    const fresh = run(doc({}));
+    await expect(fresh.done).rejects.toThrow("offline");
+    expect(fresh.deps.persistCalls).toHaveLength(0);
   });
 });

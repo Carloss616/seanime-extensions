@@ -186,6 +186,7 @@ var onGetMangaCollection = (...args) => {
     let applied = 0;
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
+      if (!isLocalKey(localIdStr)) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -208,14 +209,14 @@ var onGetMangaCollection = (...args) => {
     }
     return { applied, skipped };
   }
+  function isLocalKey(key) {
+    return Number.isFinite(Number(key));
+  }
   async function syncProgressRoundTrip(deps) {
-    let remoteStr = "";
-    try {
-      remoteStr = await deps.client.getGistFile(deps.gistId, deps.filename);
-    } catch (_) {
-      remoteStr = "";
-    }
-    const remote = parseProgress(remoteStr, deps.log);
+    const remote = parseProgress(
+      await deps.client.getGistFile(deps.gistId, deps.filename),
+      deps.log,
+    );
     const merged = mergeProgress(deps.local, remote, deps.now);
     const res =
       deps.skipApply || !deps.updateEntry
@@ -1804,6 +1805,7 @@ var register = (...args) => {
     let applied = 0;
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
+      if (!isLocalKey(localIdStr)) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -1826,14 +1828,14 @@ var register = (...args) => {
     }
     return { applied, skipped };
   }
+  function isLocalKey(key) {
+    return Number.isFinite(Number(key));
+  }
   async function syncProgressRoundTrip(deps) {
-    let remoteStr = "";
-    try {
-      remoteStr = await deps.client.getGistFile(deps.gistId, deps.filename);
-    } catch (_) {
-      remoteStr = "";
-    }
-    const remote = parseProgress(remoteStr, deps.log);
+    const remote = parseProgress(
+      await deps.client.getGistFile(deps.gistId, deps.filename),
+      deps.log,
+    );
     const merged = mergeProgress(deps.local, remote, deps.now);
     const res =
       deps.skipApply || !deps.updateEntry
@@ -1888,6 +1890,7 @@ var register = (...args) => {
       applyRemote: applyRemote2,
       detectOrphans,
       pruneOrphans,
+      keepOtherAppsEntries,
       pullProgress,
       pushProgress,
       parseProgress: parseProgress2,
@@ -2643,7 +2646,10 @@ var register = (...args) => {
         if (mode === "merge") {
           resolved = mergeProgress2(drift.local, drift.remote, now);
         } else if (mode === "local") {
-          resolved = { ...drift.local, updatedAt: now };
+          resolved = {
+            ...keepOtherAppsEntries(drift.local, drift.remote),
+            updatedAt: now,
+          };
         } else {
           resolved = { ...drift.remote, updatedAt: now };
         }
@@ -4764,6 +4770,7 @@ var sharedLib = (...args) => {
     let applied = 0;
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
+      if (!isLocalKey(localIdStr)) continue;
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -4828,26 +4835,30 @@ var sharedLib = (...args) => {
     }
     return cleaned;
   }
-  async function pushProgress(client, gistId, filename, local, now) {
-    let remoteStr = "";
-    try {
-      remoteStr = await client.getGistFile(gistId, filename);
-    } catch (_) {
-      remoteStr = "";
+  function isLocalKey(key) {
+    return Number.isFinite(Number(key));
+  }
+  function keepOtherAppsEntries(local, remote) {
+    const manga = { ...local.manga };
+    for (const [k, v] of Object.entries(remote.manga)) {
+      if (isLocalKey(k)) continue;
+      const mine = manga[k];
+      if (!mine || (v.updatedAt ?? 0) > (mine.updatedAt ?? 0))
+        manga[k] = { ...v };
     }
-    const remote = parseProgress(remoteStr, log);
+    return { ...local, manga };
+  }
+  async function readRemote(client, gistId, filename) {
+    return parseProgress(await client.getGistFile(gistId, filename), log);
+  }
+  async function pushProgress(client, gistId, filename, local, now) {
+    const remote = await readRemote(client, gistId, filename);
     const merged = mergeProgress(local, remote, now);
     await client.updateGistFile(gistId, filename, serializeProgress(merged));
     return merged;
   }
   async function pullProgress(client, gistId, filename, local, now) {
-    let remoteStr = "";
-    try {
-      remoteStr = await client.getGistFile(gistId, filename);
-    } catch (_) {
-      remoteStr = "";
-    }
-    const remote = parseProgress(remoteStr, log);
+    const remote = await readRemote(client, gistId, filename);
     return mergeProgress(local, remote, now);
   }
   async function handlePostUpdate(ctx) {
@@ -4870,21 +4881,32 @@ var sharedLib = (...args) => {
       persistLocal(local, now);
       return "persist-local-only";
     }
+    let remote;
+    try {
+      remote = await readRemote(client, gistId, filename);
+    } catch (e) {
+      if (local.manga[key]) {
+        local.manga[key] = merge(local.manga[key]);
+        local.updatedAt = now;
+        persistLocal(local, now);
+      }
+      throw e;
+    }
+    const remoteEntry = remote.manga[key];
     if (local.manga[key]) {
-      local.manga[key] = merge(local.manga[key]);
+      const l = local.manga[key];
+      const newer =
+        remoteEntry && (remoteEntry.updatedAt ?? 0) > (l.updatedAt ?? 0)
+          ? remoteEntry
+          : l;
+      local.manga[key] = merge(newer);
       local.updatedAt = now;
       persistLocal(local, now);
-      await pushProgress(client, gistId, filename, local, now);
+      if (newer !== l) applyToSeanime(local.manga[key]);
+      const merged2 = mergeProgress(local, remote, now);
+      await client.updateGistFile(gistId, filename, serializeProgress(merged2));
       return "push";
     }
-    let remoteStr = "";
-    try {
-      remoteStr = await client.getGistFile(gistId, filename);
-    } catch (_) {
-      remoteStr = "";
-    }
-    const remote = parseProgress(remoteStr, log);
-    const remoteEntry = remote.manga[key];
     if (remoteEntry) {
       const restored = { ...remoteEntry };
       local.manga[key] = restored;
@@ -4896,7 +4918,8 @@ var sharedLib = (...args) => {
     local.manga[key] = merge(undefined);
     local.updatedAt = now;
     persistLocal(local, now);
-    await pushProgress(client, gistId, filename, local, now);
+    const merged = mergeProgress(local, remote, now);
+    await client.updateGistFile(gistId, filename, serializeProgress(merged));
     return "push-new";
   }
   var sharedLib2 = () => ({
@@ -4929,6 +4952,7 @@ var sharedLib = (...args) => {
     pullProgress,
     pushProgress,
     handlePostUpdate,
+    keepOtherAppsEntries,
   });
   return sharedLib2(...args);
 };

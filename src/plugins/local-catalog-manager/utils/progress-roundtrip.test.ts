@@ -100,4 +100,33 @@ describe("syncProgressRoundTrip", () => {
     expect(updateCalled).toBe(false);
     expect(result.merged.manga["1"]?.progress).toBe(5);
   });
+
+  test("a failed gist read throws before any write", async () => {
+    let wrote = false;
+    const client = {
+      async getGistFile() {
+        throw new Error("offline");
+      },
+      async updateGistFile() {
+        wrote = true;
+      },
+    } as unknown as GistClient;
+    await expect(
+      syncProgressRoundTrip({
+        client,
+        gistId: "abc",
+        filename: "progress.json",
+        local: {
+          version: 1,
+          updatedAt: 1,
+          manga: { "1": { progress: 1, updatedAt: 1 } },
+          anime: {},
+        },
+        now: 2,
+        log: createLogger(),
+        skipApply: true,
+      }),
+    ).rejects.toThrow("offline");
+    expect(wrote).toBe(false);
+  });
 });

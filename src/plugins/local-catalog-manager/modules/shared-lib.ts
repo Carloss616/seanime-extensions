@@ -33,6 +33,7 @@ import {
   buildMediaIdLookup,
   detectOrphans,
   handlePostUpdate,
+  keepOtherAppsEntries,
   pruneOrphans,
   pullProgress,
   pushProgress,
@@ -68,4 +69,5 @@ export const sharedLib = () => ({
   pullProgress,
   pushProgress,
   handlePostUpdate,
+  keepOtherAppsEntries,
 });
