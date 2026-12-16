@@ -1,7 +1,7 @@
 // The ctx.dom traps this handles are listed in CLAUDE.md "DOM injection onto
 // seanime pages". It runs in the single $ui.register runtime, so callbacks may
-// close over plugin state. Call arm() from your own ctx.screen.onNavigate: SPA
-// navigation doesn't fire onMainTabReady.
+// close over plugin state. Call arm() from your own ctx.screen.onNavigate (SPA
+// navigation doesn't fire onMainTabReady) and ctx.screen.loadCurrent() once.
 import { domAttr } from "../_utils/dom-read";
 
 // Exactly one marker with the desired sig, else rebuild: an
@@ -138,8 +138,9 @@ export function createDomDecorator(ctx: $ui.Context): DomDecorator {
     }
   }
 
+  // No arm() here: from register it would write state on register's goroutine
+  // while seanime renders on another, corrupting the VM. onNavigate arms.
   function start(): void {
-    arm();
     ctx.dom.onMainTabReady(arm);
     ctx.dom.onReady(arm);
   }

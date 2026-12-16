@@ -109,7 +109,6 @@ var register = (...args) => {
       }
     }
     function start() {
-      arm();
       ctx.dom.onMainTabReady(arm);
       ctx.dom.onReady(arm);
     }

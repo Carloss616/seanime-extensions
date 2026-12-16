@@ -2373,8 +2373,8 @@ export const register = (ctx: $ui.Context) => {
     }
   }
 
-  // Last: their callbacks run on seanime's scheduler goroutine on the same VM,
-  // and running them while register still runs corrupts it (Panic in Register).
+  // No state writes in register itself: the batch timer would render on another
+  // goroutine mid-register (Panic in Register). onNavigate replies after it.
   dm.start();
   ctx.screen.loadCurrent();
 };
