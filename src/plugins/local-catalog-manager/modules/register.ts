@@ -23,7 +23,6 @@ import {
   K_DRIFT_REMOTE,
   K_EXT_ID,
   K_GIST_ID,
-  K_NEXT_ID,
   K_OAUTH_TOKEN,
   K_OWNER,
   K_PROGRESS,
@@ -80,7 +79,7 @@ export const register = (ctx: $ui.Context) => {
     mergeCatalog,
     diffCatalog,
     catalogsEqual,
-    nextId,
+    randomLocalId,
     removeEntry,
     upsertEntry,
     validateEntry,
@@ -110,11 +109,6 @@ export const register = (ctx: $ui.Context) => {
   const entries = ctx.state<MangaCatalogEntry[]>(
     $storage.get<MangaCatalogEntry[]>(K_CATALOG) ?? [],
   );
-  // Seed the id high-water mark from the loaded catalog on first run so a
-  // delete-then-add right after upgrade can't reissue the just-deleted id.
-  if (!$storage.has(K_NEXT_ID)) {
-    $storage.set(K_NEXT_ID, nextId(entries.get()) - 1);
-  }
   const editingId = ctx.state<number>(0);
   const rawUrl = ctx.state<string>($storage.get<string>(K_RAW_URL) ?? "");
   const status = ctx.state<string>("");
@@ -1088,19 +1082,14 @@ export const register = (ctx: $ui.Context) => {
     entries.set(next);
     $storage.set(K_CATALOG, next);
     $storage.set(K_UPDATED_AT, updatedAt);
-    // Keep the high-water mark ahead of every id ever persisted (covers
-    // imports and pulls), so it never regresses when entries are deleted.
-    const hw = $storage.get<number>(K_NEXT_ID) ?? 0;
-    $storage.set(K_NEXT_ID, Math.max(hw, nextId(next) - 1));
     invalidateClientCaches({ catalog: true });
   }
 
-  // Never reuse a deleted id: seanime keys a permanent snapshot on mediaId.
+  // Progress keys too: an id whose entry was deleted may still hold progress.
   function allocId(): number {
-    const hw = $storage.get<number>(K_NEXT_ID) ?? 0;
-    const id = Math.max(hw, nextId(entries.get()) - 1) + 1;
-    $storage.set(K_NEXT_ID, id);
-    return id;
+    const taken = new Set(entries.get().map((e) => e.id));
+    for (const k of Object.keys(progress.get().manga)) taken.add(Number(k));
+    return randomLocalId(taken);
   }
 
   async function push(next: MangaCatalogEntry[]) {

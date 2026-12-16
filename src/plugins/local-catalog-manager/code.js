@@ -1271,7 +1271,6 @@ var register = (...args) => {
   var K_RAW_URL = "rawUrl";
   var K_CATALOG = "catalog";
   var K_UPDATED_AT = "updatedAt";
-  var K_NEXT_ID = "nextId";
   var K_PROGRESS = "progress";
   var K_PROGRESS_UPDATED_AT = "progressUpdatedAt";
   var K_SYNC_PAUSED = "syncPaused";
@@ -1877,7 +1876,7 @@ var register = (...args) => {
       mergeCatalog,
       diffCatalog,
       catalogsEqual,
-      nextId,
+      randomLocalId,
       removeEntry,
       upsertEntry,
       validateEntry,
@@ -1905,9 +1904,6 @@ var register = (...args) => {
     });
     const view = ctx.state("list");
     const entries = ctx.state($storage.get(K_CATALOG) ?? []);
-    if (!$storage.has(K_NEXT_ID)) {
-      $storage.set(K_NEXT_ID, nextId(entries.get()) - 1);
-    }
     const editingId = ctx.state(0);
     const rawUrl = ctx.state($storage.get(K_RAW_URL) ?? "");
     const status = ctx.state("");
@@ -2742,15 +2738,12 @@ var register = (...args) => {
       entries.set(next);
       $storage.set(K_CATALOG, next);
       $storage.set(K_UPDATED_AT, updatedAt);
-      const hw = $storage.get(K_NEXT_ID) ?? 0;
-      $storage.set(K_NEXT_ID, Math.max(hw, nextId(next) - 1));
       invalidateClientCaches({ catalog: true });
     }
     function allocId() {
-      const hw = $storage.get(K_NEXT_ID) ?? 0;
-      const id = Math.max(hw, nextId(entries.get()) - 1) + 1;
-      $storage.set(K_NEXT_ID, id);
-      return id;
+      const taken = new Set(entries.get().map((e) => e.id));
+      for (const k of Object.keys(progress.get().manga)) taken.add(Number(k));
+      return randomLocalId(taken);
     }
     async function push(next) {
       const updatedAt = Date.now();
@@ -4735,12 +4728,11 @@ var sharedLib = (...args) => {
       debug: (...args2) => console.debug(prefix, ...args2),
     };
   }
-  function nextId(entries) {
-    let max = 0;
-    for (const e of entries) {
-      if (e.id > max) max = e.id;
+  function randomLocalId(taken, rand = Math.random) {
+    for (;;) {
+      const id = 1 + Math.floor(rand() * (LOCAL_ID_RANGE - 1));
+      if (!taken.has(id)) return id;
     }
-    return max + 1;
   }
   function upsertEntry(entries, entry) {
     const out = entries.filter((e) => e.id !== entry.id);
@@ -4752,8 +4744,12 @@ var sharedLib = (...args) => {
     return entries.filter((e) => e.id !== id);
   }
   function validateEntry(entry) {
-    if (!Number.isInteger(entry.id) || entry.id < 1) {
-      return "id must be a positive integer";
+    if (
+      !Number.isInteger(entry.id) ||
+      entry.id < 1 ||
+      entry.id >= LOCAL_ID_RANGE
+    ) {
+      return "id must be a positive integer below 2^40";
     }
     const t = entry.title;
     const titleStr =
@@ -4915,7 +4911,7 @@ var sharedLib = (...args) => {
     catalogsEqual,
     upsertEntry,
     removeEntry,
-    nextId,
+    randomLocalId,
     validateEntry,
     decodeLocalId,
     decodeExtId,

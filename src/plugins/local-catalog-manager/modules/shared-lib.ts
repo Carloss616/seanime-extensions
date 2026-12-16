@@ -23,7 +23,7 @@ import {
 } from "../../../_utils/local-catalog/progress";
 import { createLogger } from "../../../_utils/logger";
 import {
-  nextId,
+  randomLocalId,
   removeEntry,
   upsertEntry,
   validateEntry,
@@ -50,7 +50,7 @@ export const sharedLib = () => ({
   catalogsEqual,
   upsertEntry,
   removeEntry,
-  nextId,
+  randomLocalId,
   validateEntry,
   decodeLocalId,
   decodeExtId,

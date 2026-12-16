@@ -13,9 +13,6 @@ export const K_OWNER = "owner";
 export const K_RAW_URL = "rawUrl";
 export const K_CATALOG = "catalog";
 export const K_UPDATED_AT = "updatedAt";
-// Monotonic high-water mark: ids map 1:1 to seanime mediaIds and are never
-// reused (a reused id inherits seanime's cached page for the deleted entry).
-export const K_NEXT_ID = "nextId";
 export const K_PROGRESS = "progress";
 export const K_PROGRESS_UPDATED_AT = "progressUpdatedAt";
 // Catalog/progress drift pending → hooks write local-only until resolved.
