@@ -1,10 +1,10 @@
+import { PROGRESS_FILES } from "../../../_utils/local-catalog/files";
 import {
   K_EXT_ID,
   K_GIST_ID,
   K_PROGRESS,
   K_PROGRESS_UPDATED_AT,
   K_SYNC_PAUSED,
-  PROGRESS_FILENAME,
   SHARED_LIB_NAME,
   SILENT_SYNC_COOLDOWN_MS,
   STORE_SILENT_SYNC_AT,
@@ -39,7 +39,7 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
       const result = await syncProgressRoundTrip({
         client,
         gistId,
-        filename: PROGRESS_FILENAME,
+        files: PROGRESS_FILES,
         local,
         now,
         log,

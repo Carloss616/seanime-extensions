@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { GistClient } from "../../../_utils/gist/client.ts";
+import { PROGRESS_FILES } from "../../../_utils/local-catalog/files.ts";
 import {
   applyRemote,
   buildMediaIdLookup,
@@ -11,6 +12,8 @@ import {
   pullProgress,
   pushProgress,
 } from "./progress-sync.ts";
+
+const FILES = ["progress.json"];
 
 const PREFIX = "ext_custom_source_local-catalog";
 const idDecoder = (mediaId: number) => mediaId;
@@ -303,7 +306,7 @@ type FakeClient = {
   files: Record<string, string>;
   getCalls: Array<{ id: string; filename: string }>;
   updateCalls: Array<{ id: string; filename: string; content: string }>;
-  getGistFile(id: string, filename: string): Promise<string>;
+  getGistFiles(id: string, names: string[]): Promise<Record<string, string>>;
   updateGistFile(id: string, filename: string, content: string): Promise<void>;
 };
 
@@ -315,9 +318,11 @@ function makeFakeClient(initial: Record<string, string> = {}): FakeClient {
     files,
     getCalls,
     updateCalls,
-    async getGistFile(id, filename) {
-      getCalls.push({ id, filename });
-      return files[filename] ?? "";
+    async getGistFiles(id, names) {
+      getCalls.push({ id, filename: names.join() });
+      const out: Record<string, string> = {};
+      for (const n of names) out[n] = files[n] ?? "";
+      return out;
     },
     async updateGistFile(id, filename, content) {
       updateCalls.push({ id, filename, content });
@@ -344,7 +349,7 @@ describe("pushProgress", () => {
     const merged = await pushProgress(
       fake as unknown as GistClient,
       "GID",
-      "progress.json",
+      FILES,
       local,
       999,
     );
@@ -364,16 +369,47 @@ describe("pushProgress", () => {
       manga: { "1": { progress: 1, updatedAt: 1 } },
       anime: {},
     };
-    await pushProgress(
-      fake as unknown as GistClient,
-      "GID",
-      "progress.json",
-      local,
-      500,
-    );
+    await pushProgress(fake as unknown as GistClient, "GID", FILES, local, 500);
     const pushed = JSON.parse(fake.updateCalls[0].content) as LocalProgress;
     expect(pushed.manga["1"].progress).toBe(1);
     expect(pushed.updatedAt).toBe(500);
+  });
+});
+
+describe("progress file names", () => {
+  const [NEW, OLD] = PROGRESS_FILES;
+  const body = JSON.stringify(doc({ "2": { progress: 2, updatedAt: 5 } }));
+  test("writes to the old name while the gist has only that one", async () => {
+    const fake = makeFakeClient({ [OLD]: body });
+    const merged = await pushProgress(
+      fake as unknown as GistClient,
+      "GID",
+      PROGRESS_FILES,
+      doc({ "1": { progress: 1, updatedAt: 9 } }),
+      10,
+    );
+    expect(Object.keys(merged.manga)).toEqual(["1", "2"]);
+    expect(fake.updateCalls.map((c) => c.filename)).toEqual([OLD]);
+  });
+  test("reads and writes the new name once it exists, else creates it", async () => {
+    const both = makeFakeClient({ [NEW]: body, [OLD]: "{}" });
+    const merged = await pullProgress(
+      both as unknown as GistClient,
+      "GID",
+      PROGRESS_FILES,
+      doc({}),
+      10,
+    );
+    expect(Object.keys(merged.manga)).toEqual(["2"]);
+    const none = makeFakeClient();
+    await pushProgress(
+      none as unknown as GistClient,
+      "GID",
+      PROGRESS_FILES,
+      doc({ "1": { progress: 1, updatedAt: 9 } }),
+      10,
+    );
+    expect(none.updateCalls.map((c) => c.filename)).toEqual([NEW]);
   });
 });
 
@@ -381,7 +417,7 @@ describe("pushProgress read failure", () => {
   test("throws and never writes when the gist can't be read", async () => {
     let wrote = false;
     const client = {
-      async getGistFile() {
+      async getGistFiles() {
         throw new Error("offline");
       },
       async updateGistFile() {
@@ -389,7 +425,7 @@ describe("pushProgress read failure", () => {
       },
     } as unknown as GistClient;
     await expect(
-      pushProgress(client, "GID", "progress.json", doc({}), 1),
+      pushProgress(client, "GID", FILES, doc({}), 1),
     ).rejects.toThrow("offline");
     expect(wrote).toBe(false);
   });
@@ -413,7 +449,7 @@ describe("pullProgress", () => {
     const merged = await pullProgress(
       fake as unknown as GistClient,
       "GID",
-      "progress.json",
+      FILES,
       local,
       777,
     );
@@ -432,7 +468,7 @@ describe("pullProgress", () => {
     const merged = await pullProgress(
       fake as unknown as GistClient,
       "GID",
-      "progress.json",
+      FILES,
       local,
       777,
     );
@@ -483,7 +519,7 @@ describe("handlePostUpdate", () => {
       local: deps.local,
       client: null,
       gistId: "",
-      filename: "progress.json",
+      files: FILES,
       applyToSeanime: deps.applyToSeanime,
       persistLocal: deps.persistLocal,
     });
@@ -515,7 +551,7 @@ describe("handlePostUpdate", () => {
       local: deps.local,
       client: deps.fake as unknown as GistClient,
       gistId: "GID",
-      filename: "progress.json",
+      files: FILES,
       applyToSeanime: deps.applyToSeanime,
       persistLocal: deps.persistLocal,
     });
@@ -543,7 +579,7 @@ describe("handlePostUpdate", () => {
       local: deps.local,
       client: deps.fake as unknown as GistClient,
       gistId: "GID",
-      filename: "progress.json",
+      files: FILES,
       applyToSeanime: deps.applyToSeanime,
       persistLocal: deps.persistLocal,
     });
@@ -574,7 +610,7 @@ describe("handlePostUpdate", () => {
       local: deps.local,
       client: deps.fake as unknown as GistClient,
       gistId: "GID",
-      filename: "progress.json",
+      files: FILES,
       applyToSeanime: deps.applyToSeanime,
       persistLocal: deps.persistLocal,
     });
@@ -622,7 +658,7 @@ describe("handlePostUpdate", () => {
       local: deps.local,
       client: deps.fake as unknown as GistClient,
       gistId: "GID",
-      filename: "progress.json",
+      files: FILES,
       applyToSeanime: deps.applyToSeanime,
       persistLocal: deps.persistLocal,
     });
@@ -646,7 +682,7 @@ describe("handlePostUpdate", () => {
 
   test("a failed gist read writes nothing; only a cached entry is saved locally", async () => {
     const failing = {
-      async getGistFile() {
+      async getGistFiles() {
         throw new Error("offline");
       },
       async updateGistFile() {
@@ -663,7 +699,7 @@ describe("handlePostUpdate", () => {
         local: deps.local,
         client: failing,
         gistId: "GID",
-        filename: "progress.json",
+        files: FILES,
         applyToSeanime: deps.applyToSeanime,
         persistLocal: deps.persistLocal,
       });

@@ -1,5 +1,6 @@
 import { encodeMediaId } from "../../../_utils/custom-source-id";
 import type { GistClient } from "../../../_utils/gist/client";
+import { readGistFile } from "../../../_utils/local-catalog/files";
 import {
   mergeProgress,
   parseProgress,
@@ -20,7 +21,7 @@ export interface ProgressRoundTripResult {
 export async function syncProgressRoundTrip(deps: {
   client: GistClient;
   gistId: string;
-  filename: string;
+  files: readonly string[];
   local: LocalProgress;
   now: number;
   log: ReturnType<typeof createLogger>;
@@ -34,10 +35,12 @@ export async function syncProgressRoundTrip(deps: {
 }): Promise<ProgressRoundTripResult> {
   // No catch: a failed read taken as an empty file would push this device's
   // doc alone and drop the entries other devices or apps added.
-  const remote = parseProgress(
-    await deps.client.getGistFile(deps.gistId, deps.filename),
-    deps.log,
+  const { name, content } = await readGistFile(
+    deps.client,
+    deps.gistId,
+    deps.files,
   );
+  const remote = parseProgress(content, deps.log);
   const merged = mergeProgress(deps.local, remote, deps.now);
   const res =
     deps.skipApply || !deps.updateEntry
@@ -57,7 +60,7 @@ export async function syncProgressRoundTrip(deps: {
   if (pushed) {
     await deps.client.updateGistFile(
       deps.gistId,
-      deps.filename,
+      name,
       serializeProgress(merged),
     );
   }

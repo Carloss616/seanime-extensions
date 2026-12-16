@@ -49,7 +49,7 @@ You curate the metadata; the titles then appear in your manga collection like an
 Set **one** catalog source:
 
 - **Catalog URL** — a URL returning the catalog JSON, fetched with a plain `GET` and **no authentication**, so it must be publicly reachable:
-  - a **public or _secret_ GitHub Gist** raw URL (`https://gist.githubusercontent.com/<user>/<id>/raw/catalog.json`) — a *secret* gist works without a token; its raw URL is just unlisted;
+  - a **public or _secret_ GitHub Gist** raw URL (`https://gist.githubusercontent.com/<user>/<id>/raw/local-catalog.json`) — a *secret* gist works without a token; its raw URL is just unlisted. A gist URL that 404s is retried once under the file's older name, `seanime-local-catalog.json`, or the other way round;
   - a **public repo** raw URL;
   - a **local HTTP server**, e.g. `http://localhost:8000/catalog.json`.
 - **Inline catalog JSON** — paste the catalog JSON directly (used when Catalog URL is empty). Ships with a one-record example as its default so you can see the shape and edit in place.

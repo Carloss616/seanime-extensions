@@ -1,9 +1,9 @@
+import { PROGRESS_FILES } from "../../../_utils/local-catalog/files";
 import {
   K_GIST_ID,
   K_PROGRESS,
   K_PROGRESS_UPDATED_AT,
   K_SYNC_PAUSED,
-  PROGRESS_FILENAME,
   progressPayloadKey,
   SHARED_LIB_NAME,
   STORE_DRIFT_NOTIFIED,
@@ -62,7 +62,7 @@ export const onPostUpdateEntry = (event: $app.PostUpdateEntryEvent) => {
       local,
       client,
       gistId,
-      filename: PROGRESS_FILENAME,
+      files: PROGRESS_FILES,
       applyToSeanime: (entry: MangaProgressEntry) => {
         wrapUpdateEntryWithSkip(mediaId, () => {
           $anilist.updateEntry(

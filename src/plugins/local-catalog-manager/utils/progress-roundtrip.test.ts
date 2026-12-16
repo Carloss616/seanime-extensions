@@ -7,6 +7,8 @@ import {
   syncProgressRoundTrip,
 } from "./progress-roundtrip.ts";
 
+const FILES = ["progress.json"];
+
 describe("buildEncodedMediaIdLookup", () => {
   test("maps every merged manga key via encodeMediaId", () => {
     const merged: LocalProgress = {
@@ -38,8 +40,8 @@ describe("syncProgressRoundTrip", () => {
     };
     let pushed = false;
     const client = {
-      async getGistFile() {
-        return JSON.stringify(remoteDoc);
+      async getGistFiles() {
+        return { "progress.json": JSON.stringify(remoteDoc) };
       },
       async updateGistFile() {
         pushed = true;
@@ -49,7 +51,7 @@ describe("syncProgressRoundTrip", () => {
     const result = await syncProgressRoundTrip({
       client,
       gistId: "abc",
-      filename: "progress.json",
+      files: FILES,
       local: localDoc,
       now: 200,
       log: createLogger(),
@@ -80,15 +82,15 @@ describe("syncProgressRoundTrip", () => {
     };
     let updateCalled = false;
     const client = {
-      async getGistFile() {
-        return JSON.stringify(remoteDoc);
+      async getGistFiles() {
+        return { "progress.json": JSON.stringify(remoteDoc) };
       },
       async updateGistFile() {},
     } as unknown as GistClient;
     const result = await syncProgressRoundTrip({
       client,
       gistId: "abc",
-      filename: "progress.json",
+      files: FILES,
       local: localDoc,
       now: 200,
       log: createLogger(),
@@ -105,7 +107,7 @@ describe("syncProgressRoundTrip", () => {
   test("a failed gist read throws before any write", async () => {
     let wrote = false;
     const client = {
-      async getGistFile() {
+      async getGistFiles() {
         throw new Error("offline");
       },
       async updateGistFile() {
@@ -116,7 +118,7 @@ describe("syncProgressRoundTrip", () => {
       syncProgressRoundTrip({
         client,
         gistId: "abc",
-        filename: "progress.json",
+        files: FILES,
         local: {
           version: 1,
           updatedAt: 1,

@@ -12,11 +12,15 @@ import { statusToPill } from "../../../_utils/anilist-status";
 import { GITHUB_CLIENT_ID } from "../../../_utils/gist/constants";
 import { DeviceFlowClient } from "../../../_utils/gist/device-flow";
 import {
+  CATALOG_FILES,
+  PROGRESS_FILES,
+  readGistFile,
+} from "../../../_utils/local-catalog/files";
+import {
   type ClientCacheScope,
   clientCacheQueryKeys,
 } from "../utils/client-cache";
 import {
-  CATALOG_FILENAME,
   GIST_DESCRIPTION,
   K_CATALOG,
   K_DRIFT_FRESH_GIST,
@@ -31,7 +35,6 @@ import {
   K_RAW_URL,
   K_SYNC_PAUSED,
   K_UPDATED_AT,
-  PROGRESS_FILENAME,
   SHARED_LIB_NAME,
   SILENT_SYNC_COOLDOWN_MS,
   SOURCE_PREFIX,
@@ -145,7 +148,7 @@ export const register = (ctx: $ui.Context) => {
         const merged = await pushProgress(
           client(),
           gistId,
-          PROGRESS_FILENAME,
+          PROGRESS_FILES,
           progress.get(),
           now,
         );
@@ -180,7 +183,7 @@ export const register = (ctx: $ui.Context) => {
         const merged = await pullProgress(
           client(),
           gistId,
-          PROGRESS_FILENAME,
+          PROGRESS_FILES,
           progress.get(),
           now,
         );
@@ -224,8 +227,8 @@ export const register = (ctx: $ui.Context) => {
     }
     await runBusy("reload-catalog", async () => {
       try {
-        const content = await client().getGistFile(gistId, CATALOG_FILENAME);
-        const remote = parseCatalog(content, log).manga;
+        const file = await readGistFile(client(), gistId, CATALOG_FILES);
+        const remote = parseCatalog(file.content, log).manga;
         const now = Date.now();
         const merged = mergeCatalog(entries.get(), remote);
         // Push only on a real change, or every autoSync tick writes a noise
@@ -238,7 +241,7 @@ export const register = (ctx: $ui.Context) => {
           persistLocal(merged, now);
           await client().updateGistFile(
             gistId,
-            CATALOG_FILENAME,
+            file.name,
             serializeCatalog(merged, now),
           );
         }
@@ -289,7 +292,7 @@ export const register = (ctx: $ui.Context) => {
     const result = await syncProgressRoundTrip({
       client: client(),
       gistId,
-      filename: PROGRESS_FILENAME,
+      files: PROGRESS_FILES,
       local: localDoc,
       now,
       log,
@@ -389,7 +392,7 @@ export const register = (ctx: $ui.Context) => {
     $storage.set(K_PROGRESS_UPDATED_AT, updatedAt);
     const gistId = effectiveGistId();
     if (hasToken() && gistId && !hasDrift()) {
-      pushProgress(client(), gistId, PROGRESS_FILENAME, next, updatedAt).catch(
+      pushProgress(client(), gistId, PROGRESS_FILES, next, updatedAt).catch(
         (e: unknown) => {
           log.warn("progress push failed:", e);
         },
@@ -701,6 +704,10 @@ export const register = (ctx: $ui.Context) => {
   const effToken = () => oauthTok.get() || patToken();
   const hasToken = () => effToken().length > 0;
   const client = () => new GistClient(effToken(), (u, i) => ctx.fetch(u, i));
+  // A write with no read before it asks which name the gist uses: a PATCH to
+  // the other one would add a second file.
+  const fileName = async (gistId: string, names: readonly string[]) =>
+    (await readGistFile(client(), gistId, names)).name;
 
   // One-shot migration: the legacy gistUrl config field left the manifest.
   const legacyGistUrl = ($getUserPreference("gistUrl") ?? "").trim();
@@ -786,7 +793,7 @@ export const register = (ctx: $ui.Context) => {
         // Seed with an empty catalog so the gist file is valid JSON immediately.
         const initial = serializeCatalog([], Date.now());
         const info = await client().createGist(
-          CATALOG_FILENAME,
+          CATALOG_FILES[0],
           initial,
           GIST_DESCRIPTION,
         );
@@ -839,10 +846,8 @@ export const register = (ctx: $ui.Context) => {
       let remote: MangaCatalogEntry[] = [];
       try {
         // Persist owner + raw URL now so "Show raw catalog URL" works right away.
-        const info = await client().getGistFileWithInfo(
-          parsed,
-          CATALOG_FILENAME,
-        );
+        const { name } = await readGistFile(client(), parsed, CATALOG_FILES);
+        const info = await client().getGistFileWithInfo(parsed, name);
         $storage.set(K_OWNER, info.owner);
         $storage.set(K_RAW_URL, info.rawUrl);
         rawUrl.set(info.rawUrl);
@@ -899,7 +904,8 @@ export const register = (ctx: $ui.Context) => {
       }
       let remoteRaw = "";
       try {
-        remoteRaw = await client().getGistFile(gistIdNow, PROGRESS_FILENAME);
+        remoteRaw = (await readGistFile(client(), gistIdNow, PROGRESS_FILES))
+          .content;
       } catch (_) {
         remoteRaw = "";
       }
@@ -958,7 +964,7 @@ export const register = (ctx: $ui.Context) => {
         try {
           await client().updateGistFile(
             gistId,
-            CATALOG_FILENAME,
+            await fileName(gistId, CATALOG_FILES),
             serializeCatalog(resolved, now),
           );
           ctx.toast.success(
@@ -1015,7 +1021,7 @@ export const register = (ctx: $ui.Context) => {
           try {
             await client().updateGistFile(
               gistId,
-              PROGRESS_FILENAME,
+              await fileName(gistId, PROGRESS_FILES),
               serializeProgress(resolved),
             );
           } catch (e) {
@@ -1125,7 +1131,7 @@ export const register = (ctx: $ui.Context) => {
         let gistId = effectiveGistId();
         if (!gistId) {
           const info = await client().createGist(
-            CATALOG_FILENAME,
+            CATALOG_FILES[0],
             json,
             GIST_DESCRIPTION,
           );
@@ -1136,7 +1142,8 @@ export const register = (ctx: $ui.Context) => {
           gistId = info.id;
           ctx.toast.success("Created Gist. Copy the raw URL into the source.");
         } else {
-          await client().updateGistFile(gistId, CATALOG_FILENAME, json);
+          const name = await fileName(gistId, CATALOG_FILES);
+          await client().updateGistFile(gistId, name, json);
         }
         persistLocal(next, updatedAt);
         status.set(`Synced ${ent(next.length)}`);
@@ -1160,7 +1167,7 @@ export const register = (ctx: $ui.Context) => {
     }
     await runBusy("pull-catalog", async () => {
       try {
-        const content = await client().getGistFile(gistId, CATALOG_FILENAME);
+        const { content } = await readGistFile(client(), gistId, CATALOG_FILES);
         const remote = parseCatalog(content, log).manga;
         persistLocal(remote, Date.now());
         ctx.toast.success(`Pulled ${ent(remote.length)}`);

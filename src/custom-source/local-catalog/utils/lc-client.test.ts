@@ -94,7 +94,7 @@ describe("searchAndPaginate", () => {
 // `nowBox` is mutable so tests can advance the clock.
 function makeClient(opts: {
   prefs?: Record<string, string>;
-  responder?: (url: string) => { ok: boolean; body: unknown };
+  responder?: (url: string) => { ok: boolean; body: unknown; status?: number };
   nowBox?: { t: number };
 }) {
   const prefs = opts.prefs ?? {};
@@ -103,13 +103,13 @@ function makeClient(opts: {
   let fetchCount = 0;
   const fetchFn = (async (url: string) => {
     fetchCount++;
-    const { ok, body } = opts.responder?.(url) ?? {
+    const { ok, body, status } = opts.responder?.(url) ?? {
       ok: true,
       body: { manga: [] },
     };
     return {
       ok,
-      status: ok ? 200 : 500,
+      status: status ?? (ok ? 200 : 500),
       json: () => body,
     } as unknown as FetchResponse;
   }) as unknown as typeof fetch;
@@ -180,6 +180,26 @@ describe("LCClient.loadCatalog", () => {
     const result = await client.loadCatalog();
     console.error = realError;
     expect(result.map((e) => e.id)).toEqual([1]); // kept the stale entry
+  });
+
+  test("a 404 retries once under the file's other name", async () => {
+    const raw = "https://gist.githubusercontent.com/me/abc/raw";
+    const urls: string[] = [];
+    const { client } = makeClient({
+      prefs: { catalogUrl: `${raw}/seanime-local-catalog.json` },
+      responder: (url) => {
+        urls.push(url);
+        return url.endsWith("/local-catalog.json")
+          ? { ok: true, body: { manga: [{ id: 3, title: "Renamed" }] } }
+          : { ok: false, body: null, status: 404 };
+      },
+    });
+    const result = await client.loadCatalog();
+    expect(result.map((e) => e.id)).toEqual([3]);
+    expect(urls).toEqual([
+      `${raw}/seanime-local-catalog.json`,
+      `${raw}/local-catalog.json`,
+    ]);
   });
 
   test("parses inline `catalog` preference when no url is set", async () => {

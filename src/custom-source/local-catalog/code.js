@@ -70,6 +70,20 @@ function parseCatalog(raw, log) {
   return { manga: [], anime: [] };
 }
 
+// src/_utils/local-catalog/files.ts
+var CATALOG_FILES = ["local-catalog.json", "seanime-local-catalog.json"];
+var PROGRESS_FILES = [
+  "local-catalog-progress.json",
+  "seanime-local-progress.json",
+];
+function swapFileName(url) {
+  for (const [a, b] of [CATALOG_FILES, PROGRESS_FILES]) {
+    if (url.endsWith(`/${a}`)) return url.slice(0, -a.length) + b;
+    if (url.endsWith(`/${b}`)) return url.slice(0, -b.length) + a;
+  }
+  return;
+}
+
 // src/_utils/logger.ts
 function createLogger() {
   const prefix = `[${"local-catalog"}]`;
@@ -146,7 +160,9 @@ class LCClient {
   async fetchRaw() {
     const url = (this.getPref("catalogUrl") || "").trim();
     if (url) {
-      const res = await this.fetchFn(url);
+      let res = await this.fetchFn(url);
+      const other = res.status === 404 ? swapFileName(url) : undefined;
+      if (other) res = await this.fetchFn(other);
       if (!res.ok) {
         throw new Error(`catalog fetch failed: ${res.status}`);
       }

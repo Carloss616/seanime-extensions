@@ -28,16 +28,16 @@ declare interface LocalCatalog {
   anime: AnimeCatalogEntry[];
 }
 
-// V2-B: reading-progress sync. Written to `progress.json` in the same gist as
-// `catalog.json`. Keyed by `MangaCatalogEntry.id` / `AnimeCatalogEntry.id`
-// (a.k.a. `localId`) so it survives custom-source `extensionIdentifier`
-// reassignment across installs.
+// V2-B: reading-progress sync, in the same gist as the catalog (file names in
+// src/_utils/local-catalog/files.ts). Keyed by `MangaCatalogEntry.id` (a.k.a.
+// `localId`) so it survives custom-source `extensionIdentifier` reassignment.
+// Another app's `<source>:<id>` keys and unknown fields are carried untouched.
 //
 // The payload is seanime's native list-data shape. `updatedAt` (REQUIRED — drives
 // per-entry last-write-wins; missing → treated as 0) is wrapper merge-metadata
 // with no AniList equivalent. NOTE: `score` carries the AniList RAW score
 // (POINT_100) — that is what the update hooks expose (event.scoreRaw) and what
-// $anilist.updateEntry consumes; progress.json is a private round-trip.
+// $anilist.updateEntry consumes; the progress file is a private round-trip.
 type MangaProgressEntry = $app.Manga_EntryListData & { updatedAt: number };
 type AnimeProgressEntry = $app.Anime_EntryListData & { updatedAt: number };
 

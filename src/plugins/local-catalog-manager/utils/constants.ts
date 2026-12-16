@@ -3,9 +3,7 @@ export const SHARED_LIB_NAME = __MANIFEST_ID__;
 // seanime wraps a custom-source siteUrl as `ext_custom_source_<id>|END|<url>`.
 export const SOURCE_PREFIX = "ext_custom_source_local-catalog";
 
-export const CATALOG_FILENAME = "seanime-local-catalog.json";
-export const PROGRESS_FILENAME = "seanime-local-progress.json";
-export const GIST_DESCRIPTION = "Seanime local catalog and progress sync";
+export const GIST_DESCRIPTION = "Local catalog and progress sync";
 
 // v2.2's `lcm_` keys are carried forward by utils/migrate.ts.
 export const K_GIST_ID = "gistId";

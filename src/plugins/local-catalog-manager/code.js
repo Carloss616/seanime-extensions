@@ -1,7 +1,19 @@
 // src/plugins/local-catalog-manager/modules/on-get-manga-collection.ts
 var onGetMangaCollection = (...args) => {
+  var PROGRESS_FILES = [
+    "local-catalog-progress.json",
+    "seanime-local-progress.json",
+  ];
+  function pickFile(files, names) {
+    for (const name of names) {
+      if (files[name]) return { name, content: files[name] };
+    }
+    return { name: names[0], content: "" };
+  }
+  async function readGistFile(client, gistId, names) {
+    return pickFile(await client.getGistFiles(gistId, [...names]), names);
+  }
   var SHARED_LIB_NAME = "local-catalog-manager";
-  var PROGRESS_FILENAME = "seanime-local-progress.json";
   var K_GIST_ID = "gistId";
   var K_PROGRESS = "progress";
   var K_PROGRESS_UPDATED_AT = "progressUpdatedAt";
@@ -219,10 +231,12 @@ var onGetMangaCollection = (...args) => {
     return entry.status != null && String(entry.status) !== "";
   }
   async function syncProgressRoundTrip(deps) {
-    const remote = parseProgress(
-      await deps.client.getGistFile(deps.gistId, deps.filename),
-      deps.log,
+    const { name, content } = await readGistFile(
+      deps.client,
+      deps.gistId,
+      deps.files,
     );
+    const remote = parseProgress(content, deps.log);
     const merged = mergeProgress(deps.local, remote, deps.now);
     const res =
       deps.skipApply || !deps.updateEntry
@@ -242,7 +256,7 @@ var onGetMangaCollection = (...args) => {
     if (pushed) {
       await deps.client.updateGistFile(
         deps.gistId,
-        deps.filename,
+        name,
         serializeProgress(merged),
       );
     }
@@ -290,7 +304,7 @@ var onGetMangaCollection = (...args) => {
         const result = await syncProgressRoundTrip({
           client,
           gistId,
-          filename: PROGRESS_FILENAME,
+          files: PROGRESS_FILES,
           local,
           now,
           log: log2,
@@ -343,8 +357,11 @@ var onGetMangaCollection = (...args) => {
 
 // src/plugins/local-catalog-manager/modules/on-post-update-entry.ts
 var onPostUpdateEntry = (...args) => {
+  var PROGRESS_FILES = [
+    "local-catalog-progress.json",
+    "seanime-local-progress.json",
+  ];
   var SHARED_LIB_NAME = "local-catalog-manager";
-  var PROGRESS_FILENAME = "seanime-local-progress.json";
   var K_GIST_ID = "gistId";
   var K_PROGRESS = "progress";
   var K_PROGRESS_UPDATED_AT = "progressUpdatedAt";
@@ -413,7 +430,7 @@ var onPostUpdateEntry = (...args) => {
         local,
         client,
         gistId,
-        filename: PROGRESS_FILENAME,
+        files: PROGRESS_FILES,
         applyToSeanime: (entry) => {
           wrapUpdateEntryWithSkip(mediaId, () => {
             $anilist.updateEntry(
@@ -443,8 +460,11 @@ var onPostUpdateEntry = (...args) => {
 
 // src/plugins/local-catalog-manager/modules/on-post-update-entry-progress.ts
 var onPostUpdateEntryProgress = (...args) => {
+  var PROGRESS_FILES = [
+    "local-catalog-progress.json",
+    "seanime-local-progress.json",
+  ];
   var SHARED_LIB_NAME = "local-catalog-manager";
-  var PROGRESS_FILENAME = "seanime-local-progress.json";
   var K_GIST_ID = "gistId";
   var K_PROGRESS = "progress";
   var K_PROGRESS_UPDATED_AT = "progressUpdatedAt";
@@ -500,7 +520,7 @@ var onPostUpdateEntryProgress = (...args) => {
         local,
         client,
         gistId,
-        filename: PROGRESS_FILENAME,
+        files: PROGRESS_FILES,
         applyToSeanime: (entry) => {
           $store.set(`progress:skip:${mediaId}`, true);
           try {
@@ -1255,6 +1275,20 @@ var register = (...args) => {
       return { type: "timeout" };
     }
   }
+  var CATALOG_FILES = ["local-catalog.json", "seanime-local-catalog.json"];
+  var PROGRESS_FILES = [
+    "local-catalog-progress.json",
+    "seanime-local-progress.json",
+  ];
+  function pickFile(files, names) {
+    for (const name of names) {
+      if (files[name]) return { name, content: files[name] };
+    }
+    return { name: names[0], content: "" };
+  }
+  async function readGistFile(client, gistId, names) {
+    return pickFile(await client.getGistFiles(gistId, [...names]), names);
+  }
   var clientCacheQueryKeys = (opts) => {
     const keys = [];
     if (opts.catalog) {
@@ -1271,9 +1305,7 @@ var register = (...args) => {
   };
   var SHARED_LIB_NAME = "local-catalog-manager";
   var SOURCE_PREFIX = "ext_custom_source_local-catalog";
-  var CATALOG_FILENAME = "seanime-local-catalog.json";
-  var PROGRESS_FILENAME = "seanime-local-progress.json";
-  var GIST_DESCRIPTION = "Seanime local catalog and progress sync";
+  var GIST_DESCRIPTION = "Local catalog and progress sync";
   var K_GIST_ID = "gistId";
   var K_OWNER = "owner";
   var K_RAW_URL = "rawUrl";
@@ -1845,10 +1877,12 @@ var register = (...args) => {
     return entry.status != null && String(entry.status) !== "";
   }
   async function syncProgressRoundTrip(deps) {
-    const remote = parseProgress(
-      await deps.client.getGistFile(deps.gistId, deps.filename),
-      deps.log,
+    const { name, content } = await readGistFile(
+      deps.client,
+      deps.gistId,
+      deps.files,
     );
+    const remote = parseProgress(content, deps.log);
     const merged = mergeProgress(deps.local, remote, deps.now);
     const res =
       deps.skipApply || !deps.updateEntry
@@ -1868,7 +1902,7 @@ var register = (...args) => {
     if (pushed) {
       await deps.client.updateGistFile(
         deps.gistId,
-        deps.filename,
+        name,
         serializeProgress(merged),
       );
     }
@@ -1952,7 +1986,7 @@ var register = (...args) => {
           const merged = await pushProgress(
             client(),
             gistId,
-            PROGRESS_FILENAME,
+            PROGRESS_FILES,
             progress.get(),
             now,
           );
@@ -1986,7 +2020,7 @@ var register = (...args) => {
           const merged = await pullProgress(
             client(),
             gistId,
-            PROGRESS_FILENAME,
+            PROGRESS_FILES,
             progress.get(),
             now,
           );
@@ -2029,8 +2063,8 @@ var register = (...args) => {
       }
       await runBusy("reload-catalog", async () => {
         try {
-          const content = await client().getGistFile(gistId, CATALOG_FILENAME);
-          const remote = parseCatalog(content, log2).manga;
+          const file = await readGistFile(client(), gistId, CATALOG_FILES);
+          const remote = parseCatalog(file.content, log2).manga;
           const now = Date.now();
           const merged = mergeCatalog(entries.get(), remote);
           if (catalogsEqual(merged, remote)) {
@@ -2039,7 +2073,7 @@ var register = (...args) => {
             persistLocal(merged, now);
             await client().updateGistFile(
               gistId,
-              CATALOG_FILENAME,
+              file.name,
               serializeCatalog(merged, now),
             );
           }
@@ -2077,7 +2111,7 @@ var register = (...args) => {
       const result = await syncProgressRoundTrip({
         client: client(),
         gistId,
-        filename: PROGRESS_FILENAME,
+        files: PROGRESS_FILES,
         local: localDoc,
         now,
         log: log2,
@@ -2168,15 +2202,11 @@ var register = (...args) => {
       $storage.set(K_PROGRESS_UPDATED_AT, updatedAt);
       const gistId = effectiveGistId();
       if (hasToken() && gistId && !hasDrift()) {
-        pushProgress(
-          client(),
-          gistId,
-          PROGRESS_FILENAME,
-          next,
-          updatedAt,
-        ).catch((e) => {
-          log2.warn("progress push failed:", e);
-        });
+        pushProgress(client(), gistId, PROGRESS_FILES, next, updatedAt).catch(
+          (e) => {
+            log2.warn("progress push failed:", e);
+          },
+        );
       }
       invalidateClientCaches({ progress: true });
     }
@@ -2421,6 +2451,8 @@ var register = (...args) => {
     const effToken = () => oauthTok.get() || patToken();
     const hasToken = () => effToken().length > 0;
     const client = () => new GistClient(effToken(), (u, i) => ctx.fetch(u, i));
+    const fileName = async (gistId, names) =>
+      (await readGistFile(client(), gistId, names)).name;
     const legacyGistUrl = ($getUserPreference("gistUrl") ?? "").trim();
     if (legacyGistUrl && !$storage.get(K_GIST_ID)) {
       const parsed = parseGistId(legacyGistUrl);
@@ -2492,7 +2524,7 @@ var register = (...args) => {
           const localEntries = entries.get();
           const initial = serializeCatalog([], Date.now());
           const info = await client().createGist(
-            CATALOG_FILENAME,
+            CATALOG_FILES[0],
             initial,
             GIST_DESCRIPTION,
           );
@@ -2539,10 +2571,8 @@ var register = (...args) => {
         bindingPrompt.set("");
         let remote = [];
         try {
-          const info = await client().getGistFileWithInfo(
-            parsed,
-            CATALOG_FILENAME,
-          );
+          const { name } = await readGistFile(client(), parsed, CATALOG_FILES);
+          const info = await client().getGistFileWithInfo(parsed, name);
           $storage.set(K_OWNER, info.owner);
           $storage.set(K_RAW_URL, info.rawUrl);
           rawUrl.set(info.rawUrl);
@@ -2586,7 +2616,8 @@ var register = (...args) => {
         }
         let remoteRaw = "";
         try {
-          remoteRaw = await client().getGistFile(gistIdNow, PROGRESS_FILENAME);
+          remoteRaw = (await readGistFile(client(), gistIdNow, PROGRESS_FILES))
+            .content;
         } catch (_) {
           remoteRaw = "";
         }
@@ -2643,7 +2674,7 @@ var register = (...args) => {
           try {
             await client().updateGistFile(
               gistId,
-              CATALOG_FILENAME,
+              await fileName(gistId, CATALOG_FILES),
               serializeCatalog(resolved, now),
             );
             ctx.toast.success(
@@ -2697,7 +2728,7 @@ var register = (...args) => {
             try {
               await client().updateGistFile(
                 gistId,
-                PROGRESS_FILENAME,
+                await fileName(gistId, PROGRESS_FILES),
                 serializeProgress2(resolved),
               );
             } catch (e) {
@@ -2792,7 +2823,7 @@ var register = (...args) => {
           let gistId = effectiveGistId();
           if (!gistId) {
             const info = await client().createGist(
-              CATALOG_FILENAME,
+              CATALOG_FILES[0],
               json,
               GIST_DESCRIPTION,
             );
@@ -2805,7 +2836,8 @@ var register = (...args) => {
               "Created Gist. Copy the raw URL into the source.",
             );
           } else {
-            await client().updateGistFile(gistId, CATALOG_FILENAME, json);
+            const name = await fileName(gistId, CATALOG_FILES);
+            await client().updateGistFile(gistId, name, json);
           }
           persistLocal(next, updatedAt);
           status.set(`Synced ${ent(next.length)}`);
@@ -2829,7 +2861,11 @@ var register = (...args) => {
       }
       await runBusy("pull-catalog", async () => {
         try {
-          const content = await client().getGistFile(gistId, CATALOG_FILENAME);
+          const { content } = await readGistFile(
+            client(),
+            gistId,
+            CATALOG_FILES,
+          );
           const remote = parseCatalog(content, log2).manga;
           persistLocal(remote, Date.now());
           ctx.toast.success(`Pulled ${ent(remote.length)}`);
@@ -4789,6 +4825,15 @@ var sharedLib = (...args) => {
     }
     return null;
   }
+  function pickFile(files, names) {
+    for (const name of names) {
+      if (files[name]) return { name, content: files[name] };
+    }
+    return { name: names[0], content: "" };
+  }
+  async function readGistFile(client, gistId, names) {
+    return pickFile(await client.getGistFiles(gistId, [...names]), names);
+  }
   var log = createLogger();
   function applyRemote(merged, local, deps) {
     let applied = 0;
@@ -4878,17 +4923,18 @@ var sharedLib = (...args) => {
     }
     return { ...local, manga };
   }
-  async function readRemote(client, gistId, filename) {
-    return parseProgress(await client.getGistFile(gistId, filename), log);
+  async function readRemote(client, gistId, files) {
+    const { name, content } = await readGistFile(client, gistId, files);
+    return { name, remote: parseProgress(content, log) };
   }
-  async function pushProgress(client, gistId, filename, local, now) {
-    const remote = await readRemote(client, gistId, filename);
+  async function pushProgress(client, gistId, files, local, now) {
+    const { name, remote } = await readRemote(client, gistId, files);
     const merged = mergeProgress(local, remote, now);
-    await client.updateGistFile(gistId, filename, serializeProgress(merged));
+    await client.updateGistFile(gistId, name, serializeProgress(merged));
     return merged;
   }
-  async function pullProgress(client, gistId, filename, local, now) {
-    const remote = await readRemote(client, gistId, filename);
+  async function pullProgress(client, gistId, files, local, now) {
+    const { remote } = await readRemote(client, gistId, files);
     return mergeProgress(local, remote, now);
   }
   async function handlePostUpdate(ctx) {
@@ -4899,7 +4945,7 @@ var sharedLib = (...args) => {
       local,
       client,
       gistId,
-      filename,
+      files,
       applyToSeanime,
       persistLocal,
     } = ctx;
@@ -4912,8 +4958,9 @@ var sharedLib = (...args) => {
       return "persist-local-only";
     }
     let remote;
+    let name;
     try {
-      remote = await readRemote(client, gistId, filename);
+      ({ name, remote } = await readRemote(client, gistId, files));
     } catch (e) {
       if (local.manga[key]) {
         local.manga[key] = merge(local.manga[key]);
@@ -4934,7 +4981,7 @@ var sharedLib = (...args) => {
       persistLocal(local, now);
       if (newer !== l) applyToSeanime(local.manga[key]);
       const merged2 = mergeProgress(local, remote, now);
-      await client.updateGistFile(gistId, filename, serializeProgress(merged2));
+      await client.updateGistFile(gistId, name, serializeProgress(merged2));
       return "push";
     }
     if (remoteEntry) {
@@ -4949,7 +4996,7 @@ var sharedLib = (...args) => {
     local.updatedAt = now;
     persistLocal(local, now);
     const merged = mergeProgress(local, remote, now);
-    await client.updateGistFile(gistId, filename, serializeProgress(merged));
+    await client.updateGistFile(gistId, name, serializeProgress(merged));
     return "push-new";
   }
   var sharedLib2 = () => ({

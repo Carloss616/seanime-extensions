@@ -2,6 +2,7 @@ import {
   coerceTitle,
   parseCatalog,
 } from "../../../_utils/local-catalog/catalog";
+import { swapFileName } from "../../../_utils/local-catalog/files";
 import { createLogger } from "../../../_utils/logger";
 
 const log = createLogger();
@@ -85,7 +86,10 @@ export class LCClient {
     if (url) {
       // Fetched verbatim: a revision-pinned gist URL serves a stale snapshot,
       // which the manager's new-entry alert warns about.
-      const res = await this.fetchFn(url);
+      let res = await this.fetchFn(url);
+      // The gist's file may carry the other name of the pair.
+      const other = res.status === 404 ? swapFileName(url) : undefined;
+      if (other) res = await this.fetchFn(other);
       if (!res.ok) {
         throw new Error(`catalog fetch failed: ${res.status}`);
       }

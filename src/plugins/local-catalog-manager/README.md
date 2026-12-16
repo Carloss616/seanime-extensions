@@ -34,7 +34,7 @@ Two operating modes:
 | In-app CRUD | Add/edit/delete catalog entries from the tray or the **🗂️** manga-page button. |
 | Detail form | Contextual header (cover + title when editing), reading-progress section, and **Open →** to the seanime entry page. |
 | Gist sync | Auto-push the catalog to a secret Gist the source reads, with optional scheduled pull. |
-| Reading-progress sync | Mirror chapter / status / score across devices via a second `progress.json` file. |
+| Reading-progress sync | Mirror chapter / status / score across devices via a second `local-catalog-progress.json` file. |
 | Orphan cleanup | Detect and clear progress left behind by deleted entries. |
 
 ---
@@ -61,7 +61,7 @@ The header's **⋮** menu (next to the **🔗 Linked / 🔓 Not linked** badge) 
   - **🔓 Unlink gist** — forgets the gist locally (leaves it on GitHub) and clears the local progress cache.
   - **⛔ Delete gist remotely…** — opens an inline confirm banner; **⛔ Delete gist** runs `DELETE /gists/:id` and clears local state.
 
-Accepted link formats: `https://gist.githubusercontent.com/<user>/<id>/raw/catalog.json`, `https://gist.github.com/<user>/<id>`, or the bare `<id>` hex string.
+Accepted link formats: `https://gist.githubusercontent.com/<user>/<id>/raw/local-catalog.json`, `https://gist.github.com/<user>/<id>`, or the bare `<id>` hex string.
 
 Legacy installs with the old `gistUrl` field: the plugin migrates it into local storage on first load — no action required.
 
@@ -89,7 +89,7 @@ Legacy installs with the old `gistUrl` field: the plugin migrates it into local 
 
 ## 🔧 How it works
 
-You add/edit/delete entries from the tray or the **🗂️** button on a local-catalog manga page. In **Gist mode** each change pushes to `catalog.json` in the secret Gist the source reads; in **Local mode** you copy the JSON into the source's *Inline catalog JSON* field yourself.
+You add/edit/delete entries from the tray or the **🗂️** button on a local-catalog manga page. In **Gist mode** each change pushes to `local-catalog.json` in the secret Gist the source reads; in **Local mode** you copy the JSON into the source's *Inline catalog JSON* field yourself.
 
 ### Tray UI
 
@@ -99,7 +99,7 @@ You add/edit/delete entries from the tray or the **🗂️** button on a local-c
   - **Reading progress** — local chapter / status / score, seanime comparison line, **Apply** when drift is detected, **Open →** to the seanime entry page.
   - **Fields** — full `AL_BaseManga` metadata form; **Save** / **Cancel** at the bottom.
 
-For reading-progress sync (Gist mode only), seanime's `onPre/PostUpdateEntry` and `onPre/PostUpdateEntryProgress` hooks capture every change and push it to `progress.json` in the same Gist. **Pull progress** (or Auto-sync) reads it back and restores your position via `$anilist.updateEntry`.
+For reading-progress sync (Gist mode only), seanime's `onPre/PostUpdateEntry` and `onPre/PostUpdateEntryProgress` hooks capture every change and push it to `local-catalog-progress.json` in the same Gist. **Pull progress** (or Auto-sync) reads it back and restores your position via `$anilist.updateEntry`.
 
 ---
 
@@ -117,14 +117,15 @@ For reading-progress sync (Gist mode only), seanime's `onPre/PostUpdateEntry` an
 
 ## 📖 Reading-progress sync
 
-In Gist mode the plugin also syncs your reading position (chapter, status, score) across devices via a second file `progress.json` in the same gist.
+In Gist mode the plugin also syncs your reading position (chapter, status, score) across devices via a second file `local-catalog-progress.json` in the same gist.
 
 - Every progress / entry update for a `local-catalog` manga is captured by hooks (`onPre/PostUpdateEntry` + `onPre/PostUpdateEntryProgress`) and pushed to the gist (fire-and-forget; failures are logged but don't block the update).
 - **Pull progress** (tray button) re-applies the remote progress to your local library via `$anilist.updateEntry`.
-- Auto-sync pulls both `catalog.json` and `progress.json`.
+- Auto-sync pulls both `local-catalog.json` and `local-catalog-progress.json`.
 - **Conflict resolution:** per-entry last-write-wins by `updatedAt`. Edits to *different* entries on different devices both survive; for the *same* entry, the most recent wins (ties → local).
 - **Dates are not synced literally** — `startedAt` / `completedAt` are auto-managed per device by seanime from status transitions.
-- **Orphan progress:** if you delete a catalog entry but its progress remains in `progress.json`, a **🧹 Clean orphans (N)** button appears in the tray.
+- **Orphan progress:** if you delete a catalog entry but its progress remains in `local-catalog-progress.json`, a **🧹 Clean orphans (N)** button appears in the tray.
+- **File names:** gists made before 2.5 hold `seanime-local-catalog.json` and `seanime-local-progress.json`. The plugin reads the new name first, falls back to the old one, and always writes to the one the gist has, so it never adds a second copy. Another app may share the progress file: its `<source>:<id>` entries and fields such as `customLists` are kept untouched.
 - In Local mode (no token) progress sync is a no-op — the tray shows a hint that Gist mode is required.
 
 ---
