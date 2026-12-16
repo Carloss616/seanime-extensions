@@ -82,6 +82,7 @@ export const register = (ctx: $ui.Context) => {
     mergeCatalog,
     diffCatalog,
     catalogsEqual,
+    remoteCoversLocal,
     randomLocalId,
     removeEntry,
     upsertEntry,
@@ -229,24 +230,22 @@ export const register = (ctx: $ui.Context) => {
       try {
         const file = await readGistFile(client(), gistId, CATALOG_FILES);
         const remote = parseCatalog(file.content, log).manga;
-        const now = Date.now();
-        const merged = mergeCatalog(entries.get(), remote);
-        // Push only on a real change, or every autoSync tick writes a noise
-        // revision differing only in the envelope updatedAt.
-        if (catalogsEqual(merged, remote)) {
-          // Keep local in sync with remote without bumping K_UPDATED_AT, so the
-          // next manual push doesn't re-serialize a newer date for free.
-          persistLocal(merged, $storage.get<number>(K_UPDATED_AT) ?? now);
-        } else {
-          persistLocal(merged, now);
-          await client().updateGistFile(
-            gistId,
-            file.name,
-            serializeCatalog(merged, now),
+        const local = entries.get();
+        // A stale local copy merged in would bring back what the remote
+        // removed, so anything local adds goes to the drift banner instead.
+        if (!remoteCoversLocal(local, remote)) {
+          pendingDrift.set({ local, remote });
+          pauseSync(remote);
+          ctx.toast.warning(
+            `Drift detected: local ${ent(local.length)} vs remote ${ent(remote.length)}. Resolve in tray.`,
           );
+          return;
         }
-        status.set(`Reloaded · ${ent(merged.length)}`);
-        ctx.toast.success(`Catalog reloaded — ${ent(merged.length)}`);
+        // Keeps K_UPDATED_AT, so the next manual push doesn't re-serialize a
+        // newer date for free.
+        persistLocal(remote, $storage.get<number>(K_UPDATED_AT) ?? Date.now());
+        status.set(`Reloaded · ${ent(remote.length)}`);
+        ctx.toast.success(`Catalog reloaded — ${ent(remote.length)}`);
         invalidateClientCaches({ catalog: true });
       } catch (e) {
         ctx.toast.error(`Reload failed: ${(e as Error).message}`);

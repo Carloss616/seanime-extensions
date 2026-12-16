@@ -147,6 +147,15 @@ export function catalogsEqual(
   return norm(a) === norm(b);
 }
 
+// True when merging local into remote changes nothing: taking remote then
+// loses no local entry or edit, so a reload can adopt it without asking.
+export function remoteCoversLocal(
+  local: MangaCatalogEntry[],
+  remote: MangaCatalogEntry[],
+): boolean {
+  return catalogsEqual(mergeCatalog(local, remote), remote);
+}
+
 export function diffCatalog(
   local: MangaCatalogEntry[],
   remote: MangaCatalogEntry[],

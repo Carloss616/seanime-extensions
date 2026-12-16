@@ -11,6 +11,7 @@ import {
   diffCatalog,
   mergeCatalog,
   parseCatalog,
+  remoteCoversLocal,
   resolveUserPreferred,
   serializeCatalog,
 } from "../../../_utils/local-catalog/catalog";
@@ -50,6 +51,7 @@ export const sharedLib = () => ({
   mergeCatalog,
   diffCatalog,
   catalogsEqual,
+  remoteCoversLocal,
   upsertEntry,
   removeEntry,
   randomLocalId,

@@ -5,6 +5,7 @@ import {
   diffCatalog,
   mergeCatalog,
   parseCatalog,
+  remoteCoversLocal,
   resolveUserPreferred,
   serializeCatalog,
 } from "./catalog.ts";
@@ -259,6 +260,23 @@ describe("mergeCatalog (per-entry last-write-wins)", () => {
   });
   test("both empty → empty", () => {
     expect(mergeCatalog([], [])).toEqual([]);
+  });
+});
+
+describe("remoteCoversLocal", () => {
+  const e = (id: number, updatedAt = 1) => ({
+    id,
+    title: { userPreferred: `t${id}` },
+    updatedAt,
+  });
+  test("remote ahead (added or newer entries) → covers", () => {
+    expect(remoteCoversLocal([e(1)], [e(1, 5), e(2)])).toBe(true);
+  });
+  test("an entry remote removed → doesn't cover (never re-added silently)", () => {
+    expect(remoteCoversLocal([e(1), e(2)], [e(2)])).toBe(false);
+  });
+  test("a newer local edit → doesn't cover", () => {
+    expect(remoteCoversLocal([e(1, 9)], [e(1, 5)])).toBe(false);
   });
 });
 

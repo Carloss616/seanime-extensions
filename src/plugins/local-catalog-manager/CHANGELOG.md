@@ -5,6 +5,12 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.2] - 2026-12-16
+
+### Fixed
+- Reload no longer brings back catalog entries the gist removed. When this device holds entries or edits the gist lacks, the drift banner asks which side wins instead of merging them in.
+- Reading progress sync drops entries whose manga isn't in the gist's catalog, so an outdated device can't write them back.
+
 ## [2.5.1] - 2026-12-16
 
 ### Fixed

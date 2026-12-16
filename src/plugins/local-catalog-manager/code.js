@@ -1,5 +1,6 @@
 // src/plugins/local-catalog-manager/modules/on-get-manga-collection.ts
 var onGetMangaCollection = (...args) => {
+  var CATALOG_FILES = ["local-catalog.json", "seanime-local-catalog.json"];
   var PROGRESS_FILES = [
     "local-catalog-progress.json",
     "seanime-local-progress.json",
@@ -9,9 +10,6 @@ var onGetMangaCollection = (...args) => {
       if (files[name]) return { name, content: files[name] };
     }
     return { name: names[0], content: "" };
-  }
-  async function readGistFile(client, gistId, names) {
-    return pickFile(await client.getGistFiles(gistId, [...names]), names);
   }
   var SHARED_LIB_NAME = "local-catalog-manager";
   var K_GIST_ID = "gistId";
@@ -37,6 +35,76 @@ var onGetMangaCollection = (...args) => {
   var LOCAL_ID_RANGE = 1099511627776;
   function encodeMediaId(extId, localId) {
     return EXT_ID_OFFSET + extId * LOCAL_ID_RANGE + localId;
+  }
+  function resolveUserPreferred(title) {
+    if (typeof title === "string") {
+      return title.trim() || undefined;
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const v = t.userPreferred || t.english || t.romaji || t.native;
+      return v?.trim() || undefined;
+    }
+    return;
+  }
+  function coerceTitle(title) {
+    if (typeof title === "string") {
+      const t = title.trim();
+      return { userPreferred: t, english: t };
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const up = t.userPreferred || t.english || t.romaji || t.native;
+      return { ...t, userPreferred: up };
+    }
+    return {};
+  }
+  function parseNamespace(list, log2) {
+    const byId = new Map();
+    for (const item of list) {
+      const entry = item;
+      if (!entry || typeof entry !== "object") continue;
+      const id = Number(entry.id);
+      if (!Number.isInteger(id) || id < 1) {
+        log2.warn("skipping entry with invalid id");
+        continue;
+      }
+      if (!resolveUserPreferred(entry.title)) {
+        log2.warn(`skipping entry ${id} with no title`);
+        continue;
+      }
+      if (byId.has(id)) {
+        log2.warn(`duplicate id ${id}, last wins`);
+      }
+      const out = {
+        ...entry,
+        id,
+        title: coerceTitle(entry.title),
+      };
+      byId.set(id, out);
+    }
+    return Array.from(byId.values());
+  }
+  function parseCatalog(raw, log2) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return { manga: [], anime: [] };
+      }
+    }
+    if (Array.isArray(data)) {
+      return { manga: parseNamespace(data, log2), anime: [] };
+    }
+    if (data && typeof data === "object") {
+      const doc = data;
+      return {
+        manga: Array.isArray(doc.manga) ? parseNamespace(doc.manga, log2) : [],
+        anime: Array.isArray(doc.anime) ? parseNamespace(doc.anime, log2) : [],
+      };
+    }
+    return { manga: [], anime: [] };
   }
   function emptyDoc() {
     return { version: 1, updatedAt: 0, manga: {}, anime: {} };
@@ -231,13 +299,30 @@ var onGetMangaCollection = (...args) => {
     return entry.status != null && String(entry.status) !== "";
   }
   async function syncProgressRoundTrip(deps) {
-    const { name, content } = await readGistFile(
-      deps.client,
-      deps.gistId,
-      deps.files,
+    const files = await deps.client.getGistFiles(deps.gistId, [
+      ...deps.files,
+      ...CATALOG_FILES,
+    ]);
+    const { name, content } = pickFile(files, deps.files);
+    const catalog = parseCatalog(
+      pickFile(files, CATALOG_FILES).content,
+      deps.log,
     );
+    const ids = new Set(catalog.manga.map((e) => String(e.id)));
+    const inCatalog = (doc) => {
+      if (ids.size === 0) return doc;
+      const manga = {};
+      for (const k of Object.keys(doc.manga)) {
+        if (ids.has(k) || !isLocalKey(k)) manga[k] = doc.manga[k];
+      }
+      return { ...doc, manga };
+    };
     const remote = parseProgress(content, deps.log);
-    const merged = mergeProgress(deps.local, remote, deps.now);
+    const merged = mergeProgress(
+      inCatalog(deps.local),
+      inCatalog(remote),
+      deps.now,
+    );
     const res =
       deps.skipApply || !deps.updateEntry
         ? { applied: 0, skipped: 0 }
@@ -1684,6 +1769,76 @@ var register = (...args) => {
       numericFieldDiff(rowProgress.score, seanimeData.score)
     );
   };
+  function resolveUserPreferred(title) {
+    if (typeof title === "string") {
+      return title.trim() || undefined;
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const v = t.userPreferred || t.english || t.romaji || t.native;
+      return v?.trim() || undefined;
+    }
+    return;
+  }
+  function coerceTitle(title) {
+    if (typeof title === "string") {
+      const t = title.trim();
+      return { userPreferred: t, english: t };
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const up = t.userPreferred || t.english || t.romaji || t.native;
+      return { ...t, userPreferred: up };
+    }
+    return {};
+  }
+  function parseNamespace(list, log2) {
+    const byId = new Map();
+    for (const item of list) {
+      const entry = item;
+      if (!entry || typeof entry !== "object") continue;
+      const id = Number(entry.id);
+      if (!Number.isInteger(id) || id < 1) {
+        log2.warn("skipping entry with invalid id");
+        continue;
+      }
+      if (!resolveUserPreferred(entry.title)) {
+        log2.warn(`skipping entry ${id} with no title`);
+        continue;
+      }
+      if (byId.has(id)) {
+        log2.warn(`duplicate id ${id}, last wins`);
+      }
+      const out = {
+        ...entry,
+        id,
+        title: coerceTitle(entry.title),
+      };
+      byId.set(id, out);
+    }
+    return Array.from(byId.values());
+  }
+  function parseCatalog(raw, log2) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return { manga: [], anime: [] };
+      }
+    }
+    if (Array.isArray(data)) {
+      return { manga: parseNamespace(data, log2), anime: [] };
+    }
+    if (data && typeof data === "object") {
+      const doc = data;
+      return {
+        manga: Array.isArray(doc.manga) ? parseNamespace(doc.manga, log2) : [],
+        anime: Array.isArray(doc.anime) ? parseNamespace(doc.anime, log2) : [],
+      };
+    }
+    return { manga: [], anime: [] };
+  }
   function emptyDoc() {
     return { version: 1, updatedAt: 0, manga: {}, anime: {} };
   }
@@ -1877,13 +2032,30 @@ var register = (...args) => {
     return entry.status != null && String(entry.status) !== "";
   }
   async function syncProgressRoundTrip(deps) {
-    const { name, content } = await readGistFile(
-      deps.client,
-      deps.gistId,
-      deps.files,
+    const files = await deps.client.getGistFiles(deps.gistId, [
+      ...deps.files,
+      ...CATALOG_FILES,
+    ]);
+    const { name, content } = pickFile(files, deps.files);
+    const catalog = parseCatalog(
+      pickFile(files, CATALOG_FILES).content,
+      deps.log,
     );
+    const ids = new Set(catalog.manga.map((e) => String(e.id)));
+    const inCatalog = (doc) => {
+      if (ids.size === 0) return doc;
+      const manga = {};
+      for (const k of Object.keys(doc.manga)) {
+        if (ids.has(k) || !isLocalKey(k)) manga[k] = doc.manga[k];
+      }
+      return { ...doc, manga };
+    };
     const remote = parseProgress(content, deps.log);
-    const merged = mergeProgress(deps.local, remote, deps.now);
+    const merged = mergeProgress(
+      inCatalog(deps.local),
+      inCatalog(remote),
+      deps.now,
+    );
     const res =
       deps.skipApply || !deps.updateEntry
         ? { applied: 0, skipped: 0 }
@@ -1920,12 +2092,13 @@ var register = (...args) => {
     const {
       createLogger: createLogger2,
       GistClient,
-      parseCatalog,
-      resolveUserPreferred,
+      parseCatalog: parseCatalog2,
+      resolveUserPreferred: resolveUserPreferred2,
       serializeCatalog,
       mergeCatalog,
       diffCatalog,
       catalogsEqual,
+      remoteCoversLocal,
       randomLocalId,
       removeEntry,
       upsertEntry,
@@ -2064,21 +2237,19 @@ var register = (...args) => {
       await runBusy("reload-catalog", async () => {
         try {
           const file = await readGistFile(client(), gistId, CATALOG_FILES);
-          const remote = parseCatalog(file.content, log2).manga;
-          const now = Date.now();
-          const merged = mergeCatalog(entries.get(), remote);
-          if (catalogsEqual(merged, remote)) {
-            persistLocal(merged, $storage.get(K_UPDATED_AT) ?? now);
-          } else {
-            persistLocal(merged, now);
-            await client().updateGistFile(
-              gistId,
-              file.name,
-              serializeCatalog(merged, now),
+          const remote = parseCatalog2(file.content, log2).manga;
+          const local = entries.get();
+          if (!remoteCoversLocal(local, remote)) {
+            pendingDrift.set({ local, remote });
+            pauseSync(remote);
+            ctx.toast.warning(
+              `Drift detected: local ${ent(local.length)} vs remote ${ent(remote.length)}. Resolve in tray.`,
             );
+            return;
           }
-          status.set(`Reloaded · ${ent(merged.length)}`);
-          ctx.toast.success(`Catalog reloaded — ${ent(merged.length)}`);
+          persistLocal(remote, $storage.get(K_UPDATED_AT) ?? Date.now());
+          status.set(`Reloaded · ${ent(remote.length)}`);
+          ctx.toast.success(`Catalog reloaded — ${ent(remote.length)}`);
           invalidateClientCaches({ catalog: true });
         } catch (e) {
           ctx.toast.error(`Reload failed: ${e.message}`);
@@ -2595,7 +2766,7 @@ var register = (...args) => {
           $storage.set(K_OWNER, info.owner);
           $storage.set(K_RAW_URL, info.rawUrl);
           rawUrl.set(info.rawUrl);
-          remote = parseCatalog(info.content, log2).manga;
+          remote = parseCatalog2(info.content, log2).manga;
         } catch (e) {
           ctx.toast.error(
             `Linked, but couldn't fetch remote catalog: ${e.message}. Use Pull to retry.`,
@@ -2885,7 +3056,7 @@ var register = (...args) => {
             gistId,
             CATALOG_FILES,
           );
-          const remote = parseCatalog(content, log2).manga;
+          const remote = parseCatalog2(content, log2).manga;
           persistLocal(remote, Date.now());
           ctx.toast.success(`Pulled ${ent(remote.length)}`);
         } catch (e) {
@@ -3075,7 +3246,7 @@ var register = (...args) => {
       }
       try {
         if (kind === "catalog") {
-          const imported = parseCatalog(raw, log2).manga;
+          const imported = parseCatalog2(raw, log2).manga;
           if (imported.length === 0) {
             ctx.toast.error("Catalog JSON has no valid entries.");
             return;
@@ -3542,14 +3713,14 @@ var register = (...args) => {
       const q = entrySearch.get().toLowerCase();
       const list = q
         ? allEntries.filter((e) => {
-            const title = (resolveUserPreferred(e.title) ?? "").toLowerCase();
+            const title = (resolveUserPreferred2(e.title) ?? "").toLowerCase();
             if (title.includes(q)) return true;
             const syns = e.synonyms ?? [];
             return syns.some((s) => s.toLowerCase().includes(q));
           })
         : allEntries;
       const rows = list.map((e) => {
-        const title = resolveUserPreferred(e.title) ?? "(untitled)";
+        const title = resolveUserPreferred2(e.title) ?? "(untitled)";
         const rowProg = progress.get().manga[String(e.id)]?.progress;
         const row = {
           cover: e.coverImage?.extraLarge ?? e.coverImage?.large,
@@ -3830,7 +4001,7 @@ var register = (...args) => {
       }
       const id = editingId.get();
       const entry = entries.get().find((x) => x.id === id);
-      const title = resolveUserPreferred(entry?.title) ?? `#${id}`;
+      const title = resolveUserPreferred2(entry?.title) ?? `#${id}`;
       const cover = String(
         entry?.coverImage?.extraLarge ?? entry?.coverImage?.large ?? "",
       );
@@ -4596,6 +4767,9 @@ var sharedLib = (...args) => {
       );
     return norm(a) === norm(b);
   }
+  function remoteCoversLocal(local, remote) {
+    return catalogsEqual(mergeCatalog(local, remote), remote);
+  }
   function diffCatalog(local, remote) {
     const localIds = new Set(local.map((e) => e.id));
     const remoteIds = new Set(remote.map((e) => e.id));
@@ -5007,6 +5181,7 @@ var sharedLib = (...args) => {
     mergeCatalog,
     diffCatalog,
     catalogsEqual,
+    remoteCoversLocal,
     upsertEntry,
     removeEntry,
     randomLocalId,

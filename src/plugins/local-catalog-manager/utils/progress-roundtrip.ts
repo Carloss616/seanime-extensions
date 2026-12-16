@@ -1,6 +1,7 @@
 import { encodeMediaId } from "../../../_utils/custom-source-id";
 import type { GistClient } from "../../../_utils/gist/client";
-import { readGistFile } from "../../../_utils/local-catalog/files";
+import { parseCatalog } from "../../../_utils/local-catalog/catalog";
+import { CATALOG_FILES, pickFile } from "../../../_utils/local-catalog/files";
 import {
   mergeProgress,
   parseProgress,
@@ -8,7 +9,7 @@ import {
   serializeProgress,
 } from "../../../_utils/local-catalog/progress";
 import type { createLogger } from "../../../_utils/logger";
-import { type ApplyDeps, applyRemote } from "./progress-sync";
+import { type ApplyDeps, applyRemote, isLocalKey } from "./progress-sync";
 
 export interface ProgressRoundTripResult {
   merged: LocalProgress;
@@ -35,13 +36,35 @@ export async function syncProgressRoundTrip(deps: {
 }): Promise<ProgressRoundTripResult> {
   // No catch: a failed read taken as an empty file would push this device's
   // doc alone and drop the entries other devices or apps added.
-  const { name, content } = await readGistFile(
-    deps.client,
-    deps.gistId,
-    deps.files,
+  const files = await deps.client.getGistFiles(deps.gistId, [
+    ...deps.files,
+    ...CATALOG_FILES,
+  ]);
+  const { name, content } = pickFile(files, deps.files);
+  const catalog = parseCatalog(
+    pickFile(files, CATALOG_FILES).content,
+    deps.log,
   );
+  // The gist's catalog, not this device's: one that's behind would drop the
+  // progress of entries another device just added.
+  const ids = new Set(catalog.manga.map((e) => String(e.id)));
+  // shortcut: an empty or unreadable catalog keeps every key, so a broken
+  // file can't wipe progress; stale keys then wait for the next sync.
+  const inCatalog = (doc: LocalProgress): LocalProgress => {
+    if (ids.size === 0) return doc;
+    const manga: LocalProgress["manga"] = {};
+    for (const k of Object.keys(doc.manga)) {
+      // Another app's keys aren't local ids: they stay.
+      if (ids.has(k) || !isLocalKey(k)) manga[k] = doc.manga[k];
+    }
+    return { ...doc, manga };
+  };
   const remote = parseProgress(content, deps.log);
-  const merged = mergeProgress(deps.local, remote, deps.now);
+  const merged = mergeProgress(
+    inCatalog(deps.local),
+    inCatalog(remote),
+    deps.now,
+  );
   const res =
     deps.skipApply || !deps.updateEntry
       ? { applied: 0, skipped: 0 }

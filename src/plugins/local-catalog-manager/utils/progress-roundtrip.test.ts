@@ -104,6 +104,77 @@ describe("syncProgressRoundTrip", () => {
     expect(result.merged.manga["1"]?.progress).toBe(5);
   });
 
+  test("drops keys missing from the gist's catalog, read and written", async () => {
+    const doc = (manga: LocalProgress["manga"]): LocalProgress => ({
+      version: 1,
+      updatedAt: 1,
+      manga,
+      anime: {},
+    });
+    let written = "";
+    const client = {
+      async getGistFiles() {
+        return {
+          "progress.json": JSON.stringify(
+            doc({
+              "1": { progress: 1, updatedAt: 1 },
+              "500": { updatedAt: 1 },
+              "app:9": { updatedAt: 1 },
+            }),
+          ),
+          "local-catalog.json": JSON.stringify({
+            version: 2,
+            manga: [{ id: 500, title: { userPreferred: "New" } }],
+          }),
+        };
+      },
+      async updateGistFile(_id: string, _name: string, json: string) {
+        written = json;
+      },
+    } as unknown as GistClient;
+    const result = await syncProgressRoundTrip({
+      client,
+      gistId: "abc",
+      files: FILES,
+      local: doc({
+        "2": { progress: 2, updatedAt: 1 },
+        "500": { updatedAt: 1 },
+      }),
+      now: 2,
+      log: createLogger(),
+      skipApply: true,
+    });
+    expect(Object.keys(result.merged.manga).sort()).toEqual(["500", "app:9"]);
+    expect(Object.keys(JSON.parse(written).manga).sort()).toEqual([
+      "500",
+      "app:9",
+    ]);
+  });
+
+  test("an empty catalog file keeps every key", async () => {
+    const client = {
+      async getGistFiles() {
+        return { "progress.json": "" };
+      },
+      async updateGistFile() {},
+    } as unknown as GistClient;
+    const result = await syncProgressRoundTrip({
+      client,
+      gistId: "abc",
+      files: FILES,
+      local: {
+        version: 1,
+        updatedAt: 1,
+        manga: { "1": { progress: 1, updatedAt: 1 } },
+        anime: {},
+      },
+      now: 2,
+      log: createLogger(),
+      skipApply: true,
+    });
+    expect(Object.keys(result.merged.manga)).toEqual(["1"]);
+  });
+
   test("a failed gist read throws before any write", async () => {
     let wrote = false;
     const client = {
