@@ -187,6 +187,9 @@ var onGetMangaCollection = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
+      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
+        continue;
+      }
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -212,6 +215,9 @@ var onGetMangaCollection = (...args) => {
   function isLocalKey(key) {
     return Number.isFinite(Number(key));
   }
+  function canAddToSeanime(entry) {
+    return entry.status != null && String(entry.status) !== "";
+  }
   async function syncProgressRoundTrip(deps) {
     const remote = parseProgress(
       await deps.client.getGistFile(deps.gistId, deps.filename),
@@ -229,6 +235,7 @@ var onGetMangaCollection = (...args) => {
             return applyRemote(merged, deps.local, {
               updateEntry: deps.updateEntry,
               mediaIdByLocalId: lookup,
+              inCollection: deps.inCollection,
             });
           })();
     const pushed = !progressMangaEquals(merged.manga, remote.manga);
@@ -1806,6 +1813,9 @@ var register = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
+      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
+        continue;
+      }
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -1831,6 +1841,9 @@ var register = (...args) => {
   function isLocalKey(key) {
     return Number.isFinite(Number(key));
   }
+  function canAddToSeanime(entry) {
+    return entry.status != null && String(entry.status) !== "";
+  }
   async function syncProgressRoundTrip(deps) {
     const remote = parseProgress(
       await deps.client.getGistFile(deps.gistId, deps.filename),
@@ -1848,6 +1861,7 @@ var register = (...args) => {
             return applyRemote(merged, deps.local, {
               updateEntry: deps.updateEntry,
               mediaIdByLocalId: lookup,
+              inCollection: deps.inCollection,
             });
           })();
     const pushed = !progressMangaEquals(merged.manga, remote.manga);
@@ -1891,6 +1905,7 @@ var register = (...args) => {
       detectOrphans,
       pruneOrphans,
       keepOtherAppsEntries,
+      canAddToSeanime: canAddToSeanime2,
       pullProgress,
       pushProgress,
       parseProgress: parseProgress2,
@@ -1985,6 +2000,7 @@ var register = (...args) => {
           const res = applyRemote2(merged, progress.get(), {
             updateEntry: applyEntryViaSeanime,
             mediaIdByLocalId: lookup,
+            inCollection: (id) => lookup.has(id),
           });
           progress.set(merged);
           progressUpdated.set(now);
@@ -2066,6 +2082,7 @@ var register = (...args) => {
         now,
         log: log2,
         mediaIdByLocalId: lookup,
+        inCollection: (id) => lookup.has(id),
         updateEntry: applyEntryViaSeanime,
       });
       progress.set(result.merged);
@@ -2212,6 +2229,12 @@ var register = (...args) => {
             return;
           }
           const inCollection = mediaIdLookup.get()?.has(localId) ?? false;
+          if (!inCollection && !canAddToSeanime2(entry)) {
+            ctx.toast.info(
+              `#${localId} has no status yet. Set one before adding it to seanime.`,
+            );
+            return;
+          }
           if (!inCollection) {
             $anilist.addMediaToCollection([mediaId]);
           }
@@ -2664,6 +2687,7 @@ var register = (...args) => {
           const res = applyRemote2(resolved, drift.local, {
             updateEntry: applyEntryViaSeanime,
             mediaIdByLocalId: lookup,
+            inCollection: (id) => lookup.has(id),
           });
           pendingProgressDrift.set(null);
           pauseProgressSync(null);
@@ -4771,6 +4795,9 @@ var sharedLib = (...args) => {
     let skipped = 0;
     for (const [localIdStr, entry] of Object.entries(merged.manga)) {
       if (!isLocalKey(localIdStr)) continue;
+      if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
+        continue;
+      }
       const before = local.manga[localIdStr];
       if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
       const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -4837,6 +4864,9 @@ var sharedLib = (...args) => {
   }
   function isLocalKey(key) {
     return Number.isFinite(Number(key));
+  }
+  function canAddToSeanime(entry) {
+    return entry.status != null && String(entry.status) !== "";
   }
   function keepOtherAppsEntries(local, remote) {
     const manga = { ...local.manga };
@@ -4953,6 +4983,7 @@ var sharedLib = (...args) => {
     pushProgress,
     handlePostUpdate,
     keepOtherAppsEntries,
+    canAddToSeanime,
   });
   return sharedLib2(...args);
 };

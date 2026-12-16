@@ -3,6 +3,7 @@ import type { GistClient } from "../../../_utils/gist/client.ts";
 import {
   applyRemote,
   buildMediaIdLookup,
+  canAddToSeanime,
   detectOrphans,
   handlePostUpdate,
   keepOtherAppsEntries,
@@ -127,6 +128,7 @@ describe("applyRemote", () => {
     const res = applyRemote(merged, local, {
       updateEntry: fakeUpdate(calls),
       mediaIdByLocalId: lookup,
+      inCollection: (id) => lookup.has(id),
     });
     expect(res).toEqual({ applied: 2, skipped: 0 });
     expect(calls.map((c) => c.mediaId).sort()).toEqual([1001, 1003]);
@@ -143,13 +145,14 @@ describe("applyRemote", () => {
     const calls: UpdateCall[] = [];
     const local = doc({});
     const merged = doc({
-      "1": { progress: 1, updatedAt: 10 },
-      "99": { progress: 9, updatedAt: 10 },
+      "1": { status: "CURRENT", progress: 1, updatedAt: 10 },
+      "99": { status: "CURRENT", progress: 9, updatedAt: 10 },
     });
     const lookup = new Map<number, number>([[1, 1001]]);
     const res = applyRemote(merged, local, {
       updateEntry: fakeUpdate(calls),
       mediaIdByLocalId: lookup,
+      inCollection: (id) => lookup.has(id),
     });
     expect(res).toEqual({ applied: 1, skipped: 1 });
     expect(calls).toHaveLength(1);
@@ -165,6 +168,7 @@ describe("applyRemote", () => {
     const res = applyRemote(merged, doc({}), {
       updateEntry: fakeUpdate(calls),
       mediaIdByLocalId: new Map([[1, 1001]]),
+      inCollection: (id) => id === 1,
     });
     expect(res).toEqual({ applied: 1, skipped: 0 });
     expect(calls.map((c) => c.mediaId)).toEqual([1001]);
@@ -213,6 +217,53 @@ describe("pruneOrphans", () => {
     expect(Object.keys(cleaned.manga)).toEqual(["1"]);
     expect(cleaned.updatedAt).toBe(5000);
     expect(local.manga["99"]).toBeDefined();
+  });
+});
+
+describe("entries without a status", () => {
+  test("can't be added to seanime's library", () => {
+    expect(canAddToSeanime({ progress: 3, updatedAt: 1 })).toBe(false);
+    expect(
+      canAddToSeanime({ status: "" as $app.AL_MediaListStatus, updatedAt: 1 }),
+    ).toBe(false);
+    expect(canAddToSeanime({ status: "PLANNING", updatedAt: 1 })).toBe(true);
+  });
+  test("are applied with the status left out", () => {
+    const calls: UpdateCall[] = [];
+    const entry = { progress: 3, customLists: ["Later"], updatedAt: 20 };
+    const merged = doc({ "1": entry });
+    applyRemote(merged, doc({}), {
+      updateEntry: fakeUpdate(calls),
+      mediaIdByLocalId: new Map([[1, 1001]]),
+      inCollection: (id) => id === 1,
+    });
+    expect(calls).toEqual([
+      { mediaId: 1001, status: undefined, scoreRaw: undefined, progress: 3 },
+    ]);
+  });
+  test("are skipped outside the library, where updateEntry would create them", () => {
+    const calls: UpdateCall[] = [];
+    const merged = doc({
+      "1": { progress: 3, updatedAt: 20 },
+      "2": { status: "CURRENT", progress: 4, updatedAt: 20 },
+    });
+    const lookup = new Map([
+      [1, 1001],
+      [2, 1002],
+    ]);
+    const silent = applyRemote(merged, doc({}), {
+      updateEntry: fakeUpdate(calls),
+      mediaIdByLocalId: lookup,
+    });
+    expect(calls.map((c) => c.mediaId)).toEqual([1002]);
+    expect(silent).toEqual({ applied: 1, skipped: 0 });
+    calls.length = 0;
+    applyRemote(merged, doc({}), {
+      updateEntry: fakeUpdate(calls),
+      mediaIdByLocalId: lookup,
+      inCollection: (id) => id === 2,
+    });
+    expect(calls.map((c) => c.mediaId)).toEqual([1002]);
   });
 });
 

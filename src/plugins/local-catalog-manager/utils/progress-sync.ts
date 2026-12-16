@@ -22,6 +22,8 @@ export interface ApplyDeps {
     completedAt?: { year?: number; month?: number; day?: number } | undefined,
   ) => void;
   mediaIdByLocalId: Map<number, number>;
+  // Unset when the caller can't tell: then no status-less entry is applied.
+  inCollection?: (localId: number) => boolean;
 }
 
 export function applyRemote(
@@ -33,6 +35,11 @@ export function applyRemote(
   let skipped = 0;
   for (const [localIdStr, entry] of Object.entries(merged.manga)) {
     if (!isLocalKey(localIdStr)) continue;
+    // seanime's updateEntry creates a missing custom-source entry, listed as
+    // Planning when it has no status.
+    if (!canAddToSeanime(entry) && !deps.inCollection?.(Number(localIdStr))) {
+      continue;
+    }
     const before = local.manga[localIdStr];
     if (before && (before.updatedAt ?? 0) >= (entry.updatedAt ?? 0)) continue;
     const mediaId = deps.mediaIdByLocalId.get(Number(localIdStr));
@@ -119,6 +126,12 @@ export function pruneOrphans(
 // to a seanime entry, so the extension only carries them along.
 export function isLocalKey(key: string): boolean {
   return Number.isFinite(Number(key));
+}
+
+// seanime's library needs a status, and another app may save an entry before
+// it has one; adding it would make the hooks write a default status back.
+export function canAddToSeanime(entry: MangaProgressEntry): boolean {
+  return entry.status != null && String(entry.status) !== "";
 }
 
 // A drift resolved as "Local" still keeps another app's entries, newest copy

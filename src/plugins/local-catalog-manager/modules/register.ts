@@ -92,6 +92,7 @@ export const register = (ctx: $ui.Context) => {
     detectOrphans,
     pruneOrphans,
     keepOtherAppsEntries,
+    canAddToSeanime,
     pullProgress,
     pushProgress,
     parseProgress,
@@ -193,6 +194,7 @@ export const register = (ctx: $ui.Context) => {
         const res = applyRemote(merged, progress.get(), {
           updateEntry: applyEntryViaSeanime,
           mediaIdByLocalId: lookup,
+          inCollection: (id: number) => lookup.has(id),
         });
         progress.set(merged);
         progressUpdated.set(now);
@@ -292,6 +294,7 @@ export const register = (ctx: $ui.Context) => {
       now,
       log,
       mediaIdByLocalId: lookup,
+      inCollection: (id: number) => lookup.has(id),
       updateEntry: applyEntryViaSeanime,
     });
     progress.set(result.merged);
@@ -447,9 +450,16 @@ export const register = (ctx: $ui.Context) => {
           );
           return;
         }
-        // updateEntry is a silent no-op for a mediaId not in the list: add it first
-        // (as PLANNING), then updateEntry overwrites status/score/progress.
+        // Add it first (as PLANNING), then updateEntry sets the real fields.
+        // updateEntry alone also creates a missing entry, so the status guard
+        // above must cover both calls.
         const inCollection = mediaIdLookup.get()?.has(localId) ?? false;
+        if (!inCollection && !canAddToSeanime(entry)) {
+          ctx.toast.info(
+            `#${localId} has no status yet. Set one before adding it to seanime.`,
+          );
+          return;
+        }
         if (!inCollection) {
           $anilist.addMediaToCollection([mediaId]);
         }
@@ -994,6 +1004,7 @@ export const register = (ctx: $ui.Context) => {
         const res = applyRemote(resolved, drift.local, {
           updateEntry: applyEntryViaSeanime,
           mediaIdByLocalId: lookup,
+          inCollection: (id: number) => lookup.has(id),
         });
         // Clear drift first, or persistProgress's paused-sync guard blocks it.
         pendingProgressDrift.set(null);

@@ -28,6 +28,7 @@ export async function syncProgressRoundTrip(deps: {
     | Map<number, number>
     | ((merged: LocalProgress) => Map<number, number>);
   updateEntry?: ApplyDeps["updateEntry"];
+  inCollection?: ApplyDeps["inCollection"];
   /** When true, merge + push only — no applyRemote (e.g. extId not cached yet). */
   skipApply?: boolean;
 }): Promise<ProgressRoundTripResult> {
@@ -49,6 +50,7 @@ export async function syncProgressRoundTrip(deps: {
           return applyRemote(merged, deps.local, {
             updateEntry: deps.updateEntry,
             mediaIdByLocalId: lookup,
+            inCollection: deps.inCollection,
           });
         })();
   const pushed = !progressMangaEquals(merged.manga, remote.manga);

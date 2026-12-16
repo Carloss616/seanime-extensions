@@ -54,6 +54,7 @@ describe("syncProgressRoundTrip", () => {
       now: 200,
       log: createLogger(),
       mediaIdByLocalId: new Map([[1, 9001]]),
+      inCollection: (id) => id === 1,
       updateEntry: (mediaId) => {
         updates.push(mediaId);
       },

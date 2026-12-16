@@ -31,6 +31,7 @@ import {
 import {
   applyRemote,
   buildMediaIdLookup,
+  canAddToSeanime,
   detectOrphans,
   handlePostUpdate,
   keepOtherAppsEntries,
@@ -70,4 +71,5 @@ export const sharedLib = () => ({
   pushProgress,
   handlePostUpdate,
   keepOtherAppsEntries,
+  canAddToSeanime,
 });
