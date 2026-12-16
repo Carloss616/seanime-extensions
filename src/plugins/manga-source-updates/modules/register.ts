@@ -1821,7 +1821,6 @@ export const register = (ctx: $ui.Context) => {
     if (mediaId > 0) void syncProbesFromCache(mediaId);
     dm.arm();
   });
-  ctx.screen.loadCurrent();
 
   tray.onClose(() => {
     trayIsOpen = false;
@@ -2319,7 +2318,6 @@ export const register = (ctx: $ui.Context) => {
   });
   dm.pass(redecorateCards);
   dm.pass(redecorateBar);
-  dm.start();
 
   // A scan changes plugin state but NOT seanime's DOM, so nudge a repaint.
   ctx.effect(() => {
@@ -2374,4 +2372,9 @@ export const register = (ctx: $ui.Context) => {
       ctx.toast.error(`Auto-sync schedule failed: ${(e as Error).message}`);
     }
   }
+
+  // Last: their callbacks run on seanime's scheduler goroutine on the same VM,
+  // and running them while register still runs corrupts it (Panic in Register).
+  dm.start();
+  ctx.screen.loadCurrent();
 };

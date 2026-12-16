@@ -3454,7 +3454,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
       if (mediaId > 0) syncProbesFromCache(mediaId);
       dm.arm();
     });
-    ctx.screen.loadCurrent();
     tray.onClose(() => {
       trayIsOpen = false;
     });
@@ -3883,7 +3882,6 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
     });
     dm.pass(redecorateCards);
     dm.pass(redecorateBar);
-    dm.start();
     ctx.effect(() => {
       results.get();
       probeCache.get();
@@ -3931,6 +3929,8 @@ body{background:transparent;font-family:-apple-system,system-ui,sans-serif}
         ctx.toast.error(`Auto-sync schedule failed: ${e.message}`);
       }
     }
+    dm.start();
+    ctx.screen.loadCurrent();
   };
   return register2(...args);
 };
