@@ -19,6 +19,7 @@ var onGetMangaCollection = (...args) => {
   var K_EXT_ID = "extId";
   var K_OAUTH_TOKEN = "oauthToken";
   var STORE_SILENT_SYNC_AT = "silentSyncAt";
+  var STORE_NEWER_FORMAT = "newerFormat";
   var SILENT_SYNC_COOLDOWN_MS = 1e4;
   function progressSkipKey(mediaId) {
     return `progress:skip:${mediaId}`;
@@ -68,12 +69,29 @@ var onGetMangaCollection = (...args) => {
     }
     return {};
   }
+  var PURGE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
+  var tombstoneOf = (item) => {
+    const e = item;
+    const id = Number(e?.id);
+    if (!e || !Number.isInteger(id) || id < 1) return;
+    if (typeof e.deletedAt !== "number" || !Number.isFinite(e.deletedAt))
+      return;
+    const updatedAt =
+      typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt)
+        ? e.updatedAt
+        : e.deletedAt;
+    return { id, updatedAt, deletedAt: e.deletedAt };
+  };
   function parseNamespace(list, log2) {
     const byId = new Map();
     for (const item of list) {
       const entry = item;
       if (!entry || typeof entry !== "object") continue;
       const id = Number(entry.id);
+      if (tombstoneOf(item)) {
+        byId.delete(id);
+        continue;
+      }
       if (!Number.isInteger(id) || id < 1) {
         log2.warn("skipping entry with invalid id");
         continue;
@@ -260,6 +278,15 @@ var onGetMangaCollection = (...args) => {
     }
     return true;
   }
+  var PROGRESS_VERSION = 1;
+  function fileVersion(text) {
+    try {
+      const data = JSON.parse(text);
+      return typeof data?.version === "number" ? data.version : 0;
+    } catch {
+      return 0;
+    }
+  }
   function createLogger() {
     const prefix = `[${"local-catalog-manager"}]`;
     return {
@@ -345,7 +372,9 @@ var onGetMangaCollection = (...args) => {
               inCollection: deps.inCollection,
             });
           })();
-    const pushed = !progressMangaEquals(merged.manga, remote.manga);
+    const newerFormat = fileVersion(content) > PROGRESS_VERSION;
+    const pushed =
+      !newerFormat && !progressMangaEquals(merged.manga, remote.manga);
     if (pushed) {
       await deps.client.updateGistFile(
         deps.gistId,
@@ -359,6 +388,7 @@ var onGetMangaCollection = (...args) => {
       applied: res.applied,
       skipped: res.skipped,
       pushed,
+      newerFormat,
     };
   }
   function buildEncodedMediaIdLookup(merged, extId) {
@@ -485,6 +515,7 @@ var onGetMangaCollection = (...args) => {
         });
         $storage.set(K_PROGRESS, result.merged);
         $storage.set(K_PROGRESS_UPDATED_AT, now);
+        if (result.newerFormat) $store.set(STORE_NEWER_FORMAT, true);
         if (result.applied > 0) {
           try {
             $anilist.refreshMangaCollection();
@@ -516,6 +547,7 @@ var onPostUpdateEntry = (...args) => {
     "local-catalog-progress.json",
     "seanime-local-progress.json",
   ];
+  var isNewerFormat = (e) => !!e?.newerFormat;
   var SHARED_LIB_NAME = "local-catalog-manager";
   var K_GIST_ID = "gistId";
   var K_PROGRESS = "progress";
@@ -523,6 +555,7 @@ var onPostUpdateEntry = (...args) => {
   var K_SYNC_PAUSED = "syncPaused";
   var K_OAUTH_TOKEN = "oauthToken";
   var STORE_DRIFT_NOTIFIED = "driftNotified";
+  var STORE_NEWER_FORMAT = "newerFormat";
   function progressSkipKey(mediaId) {
     return `progress:skip:${mediaId}`;
   }
@@ -603,6 +636,7 @@ var onPostUpdateEntry = (...args) => {
           $storage.set(K_PROGRESS_UPDATED_AT, updatedAt);
         },
       }).catch((e) => {
+        if (isNewerFormat(e)) $store.set(STORE_NEWER_FORMAT, true);
         log.warn("post-update-entry sync failed:", e);
       });
     } catch (e) {
@@ -619,6 +653,7 @@ var onPostUpdateEntryProgress = (...args) => {
     "local-catalog-progress.json",
     "seanime-local-progress.json",
   ];
+  var isNewerFormat = (e) => !!e?.newerFormat;
   var SHARED_LIB_NAME = "local-catalog-manager";
   var K_GIST_ID = "gistId";
   var K_PROGRESS = "progress";
@@ -626,6 +661,7 @@ var onPostUpdateEntryProgress = (...args) => {
   var K_SYNC_PAUSED = "syncPaused";
   var K_OAUTH_TOKEN = "oauthToken";
   var STORE_DRIFT_NOTIFIED = "driftNotified";
+  var STORE_NEWER_FORMAT = "newerFormat";
   var oauthToken = () => ($storage.get(K_OAUTH_TOKEN) ?? "").trim();
   var patToken = () => ($getUserPreference("githubToken") ?? "").trim();
   var syncToken = () => oauthToken() || patToken();
@@ -696,6 +732,7 @@ var onPostUpdateEntryProgress = (...args) => {
           $storage.set(K_PROGRESS_UPDATED_AT, updatedAt);
         },
       }).catch((e) => {
+        if (isNewerFormat(e)) $store.set(STORE_NEWER_FORMAT, true);
         log.warn("post-update-entry-progress sync failed:", e);
       });
     } catch (e) {
@@ -1430,6 +1467,125 @@ var register = (...args) => {
       return { type: "timeout" };
     }
   }
+  function resolveUserPreferred(title) {
+    if (typeof title === "string") {
+      return title.trim() || undefined;
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const v = t.userPreferred || t.english || t.romaji || t.native;
+      return v?.trim() || undefined;
+    }
+    return;
+  }
+  function coerceTitle(title) {
+    if (typeof title === "string") {
+      const t = title.trim();
+      return { userPreferred: t, english: t };
+    }
+    if (title && typeof title === "object") {
+      const t = title;
+      const up = t.userPreferred || t.english || t.romaji || t.native;
+      return { ...t, userPreferred: up };
+    }
+    return {};
+  }
+  var PURGE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
+  var tombstoneOf = (item) => {
+    const e = item;
+    const id = Number(e?.id);
+    if (!e || !Number.isInteger(id) || id < 1) return;
+    if (typeof e.deletedAt !== "number" || !Number.isFinite(e.deletedAt))
+      return;
+    const updatedAt =
+      typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt)
+        ? e.updatedAt
+        : e.deletedAt;
+    return { id, updatedAt, deletedAt: e.deletedAt };
+  };
+  function parseNamespace(list, log2) {
+    const byId = new Map();
+    for (const item of list) {
+      const entry = item;
+      if (!entry || typeof entry !== "object") continue;
+      const id = Number(entry.id);
+      if (tombstoneOf(item)) {
+        byId.delete(id);
+        continue;
+      }
+      if (!Number.isInteger(id) || id < 1) {
+        log2.warn("skipping entry with invalid id");
+        continue;
+      }
+      if (!resolveUserPreferred(entry.title)) {
+        log2.warn(`skipping entry ${id} with no title`);
+        continue;
+      }
+      if (byId.has(id)) {
+        log2.warn(`duplicate id ${id}, last wins`);
+      }
+      const out = {
+        ...entry,
+        id,
+        title: coerceTitle(entry.title),
+      };
+      byId.set(id, out);
+    }
+    return Array.from(byId.values());
+  }
+  function parseCatalog(raw, log2) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return { manga: [], anime: [] };
+      }
+    }
+    if (Array.isArray(data)) {
+      return { manga: parseNamespace(data, log2), anime: [] };
+    }
+    if (data && typeof data === "object") {
+      const doc = data;
+      return {
+        manga: Array.isArray(doc.manga) ? parseNamespace(doc.manga, log2) : [],
+        anime: Array.isArray(doc.anime) ? parseNamespace(doc.anime, log2) : [],
+      };
+    }
+    return { manga: [], anime: [] };
+  }
+  function parseTombstones(raw) {
+    let data = raw;
+    if (typeof raw === "string") {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+    }
+    const list = Array.isArray(data) ? data : data?.manga;
+    if (!Array.isArray(list)) return [];
+    const byId = new Map();
+    for (const item of list) {
+      const id = Number(item?.id);
+      const tombstone = tombstoneOf(item);
+      if (tombstone) byId.set(id, tombstone);
+      else byId.delete(id);
+    }
+    return Array.from(byId.values());
+  }
+  var isTombstone = (row) => row.deletedAt != null;
+  function replaceCatalog(rows, remote, now) {
+    const ids = new Set(rows.map((e) => e.id));
+    const gone = remote
+      .filter((e) => !ids.has(e.id))
+      .map((e) =>
+        isTombstone(e) ? e : { id: e.id, updatedAt: now, deletedAt: now },
+      );
+    return [...rows.map((e) => ({ ...e, updatedAt: now })), ...gone].sort(
+      (a, b) => a.id - b.id,
+    );
+  }
   var CATALOG_FILES = ["local-catalog.json", "seanime-local-catalog.json"];
   var PROGRESS_FILES = [
     "local-catalog-progress.json",
@@ -1444,6 +1600,23 @@ var register = (...args) => {
   async function readGistFile(client, gistId, names) {
     return pickFile(await client.getGistFiles(gistId, [...names]), names);
   }
+  var CATALOG_VERSION = 2;
+  var PROGRESS_VERSION = 1;
+  var NEWER_FORMAT =
+    "The local catalog was written by a newer app. Update to sync it.";
+  function fileVersion(text) {
+    try {
+      const data = JSON.parse(text);
+      return typeof data?.version === "number" ? data.version : 0;
+    } catch {
+      return 0;
+    }
+  }
+  function assertWritable(text, known) {
+    if (fileVersion(text) <= known) return;
+    throw Object.assign(new Error(NEWER_FORMAT), { newerFormat: true });
+  }
+  var isNewerFormat = (e) => !!e?.newerFormat;
   var clientCacheQueryKeys = (opts) => {
     const keys = [];
     if (opts.catalog) {
@@ -1474,7 +1647,10 @@ var register = (...args) => {
   var K_PROGRESS_DRIFT_REMOTE = "progressDriftRemote";
   var K_EXT_ID = "extId";
   var K_OAUTH_TOKEN = "oauthToken";
+  var K_TOMBSTONES = "tombstones";
   var STORE_DRIFT_NOTIFIED = "driftNotified";
+  var STORE_NEWER_FORMAT = "newerFormat";
+  var STORE_NEWER_WARNED = "newerWarned";
   var SILENT_SYNC_COOLDOWN_MS = 1e4;
   function progressSkipKey(mediaId) {
     return `progress:skip:${mediaId}`;
@@ -1839,76 +2015,6 @@ var register = (...args) => {
       numericFieldDiff(rowProgress.score, seanimeData.score)
     );
   };
-  function resolveUserPreferred(title) {
-    if (typeof title === "string") {
-      return title.trim() || undefined;
-    }
-    if (title && typeof title === "object") {
-      const t = title;
-      const v = t.userPreferred || t.english || t.romaji || t.native;
-      return v?.trim() || undefined;
-    }
-    return;
-  }
-  function coerceTitle(title) {
-    if (typeof title === "string") {
-      const t = title.trim();
-      return { userPreferred: t, english: t };
-    }
-    if (title && typeof title === "object") {
-      const t = title;
-      const up = t.userPreferred || t.english || t.romaji || t.native;
-      return { ...t, userPreferred: up };
-    }
-    return {};
-  }
-  function parseNamespace(list, log2) {
-    const byId = new Map();
-    for (const item of list) {
-      const entry = item;
-      if (!entry || typeof entry !== "object") continue;
-      const id = Number(entry.id);
-      if (!Number.isInteger(id) || id < 1) {
-        log2.warn("skipping entry with invalid id");
-        continue;
-      }
-      if (!resolveUserPreferred(entry.title)) {
-        log2.warn(`skipping entry ${id} with no title`);
-        continue;
-      }
-      if (byId.has(id)) {
-        log2.warn(`duplicate id ${id}, last wins`);
-      }
-      const out = {
-        ...entry,
-        id,
-        title: coerceTitle(entry.title),
-      };
-      byId.set(id, out);
-    }
-    return Array.from(byId.values());
-  }
-  function parseCatalog(raw, log2) {
-    let data = raw;
-    if (typeof raw === "string") {
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        return { manga: [], anime: [] };
-      }
-    }
-    if (Array.isArray(data)) {
-      return { manga: parseNamespace(data, log2), anime: [] };
-    }
-    if (data && typeof data === "object") {
-      const doc = data;
-      return {
-        manga: Array.isArray(doc.manga) ? parseNamespace(doc.manga, log2) : [],
-        anime: Array.isArray(doc.anime) ? parseNamespace(doc.anime, log2) : [],
-      };
-    }
-    return { manga: [], anime: [] };
-  }
   function emptyDoc() {
     return { version: 1, updatedAt: 0, manga: {}, anime: {} };
   }
@@ -2139,7 +2245,9 @@ var register = (...args) => {
               inCollection: deps.inCollection,
             });
           })();
-    const pushed = !progressMangaEquals(merged.manga, remote.manga);
+    const newerFormat = fileVersion(content) > PROGRESS_VERSION;
+    const pushed =
+      !newerFormat && !progressMangaEquals(merged.manga, remote.manga);
     if (pushed) {
       await deps.client.updateGistFile(
         deps.gistId,
@@ -2153,6 +2261,7 @@ var register = (...args) => {
       applied: res.applied,
       skipped: res.skipped,
       pushed,
+      newerFormat,
     };
   }
   var oauthToken = () => ($storage.get(K_OAUTH_TOKEN) ?? "").trim();
@@ -2206,6 +2315,24 @@ var register = (...args) => {
     const progress = ctx.state(loadProgressDoc());
     const progressUpdated = ctx.state($storage.get(K_PROGRESS_UPDATED_AT) ?? 0);
     const progressStatus = ctx.state("");
+    const newerFormat = ctx.state(!!$store.get(STORE_NEWER_FORMAT));
+    function noteNewerFormat() {
+      $store.set(STORE_NEWER_FORMAT, true);
+      newerFormat.set(true);
+      if ($store.get(STORE_NEWER_WARNED)) return;
+      $store.set(STORE_NEWER_WARNED, true);
+      ctx.toast.warning(NEWER_FORMAT);
+    }
+    const newerFormatFound = (e) => {
+      if (isNewerFormat(e)) noteNewerFormat();
+      return isNewerFormat(e);
+    };
+    const tombstones = () => $storage.get(K_TOMBSTONES) ?? [];
+    const liveOf = (rows) => rows.filter((e) => !isTombstone(e));
+    const rowsOf = (content) => [
+      ...parseCatalog2(content, log2).manga,
+      ...parseTombstones(content),
+    ];
     const localEntryCount = () => Object.keys(progress.get().manga).length;
     const orphanCount = () => {
       const catalogIds = new Set(entries.get().map((e) => e.id));
@@ -2241,7 +2368,9 @@ var register = (...args) => {
           );
         } catch (e) {
           log2.warn("push progress failed:", e);
-          progressStatus.set(`Push failed: ${String(e)}`);
+          progressStatus.set(
+            newerFormatFound(e) ? NEWER_FORMAT : `Push failed: ${String(e)}`,
+          );
         }
       });
     }
@@ -2308,7 +2437,8 @@ var register = (...args) => {
           const file = await readGistFile(client(), gistId, CATALOG_FILES);
           const remote = parseCatalog2(file.content, log2).manga;
           const local = entries.get();
-          if (!remoteCoversLocal(local, remote)) {
+          const gone = parseTombstones(file.content);
+          if (!remoteCoversLocal(local, [...remote, ...gone])) {
             pendingDrift.set({ local, remote });
             pauseSync(remote);
             ctx.toast.warning(
@@ -2359,6 +2489,7 @@ var register = (...args) => {
         inCollection: (id) => lookup.has(id),
         updateEntry: applyEntryViaSeanime,
       });
+      if (result.newerFormat) noteNewerFormat();
       progress.set(result.merged);
       progressUpdated.set(now);
       $storage.set(K_PROGRESS, result.merged);
@@ -2444,7 +2575,7 @@ var register = (...args) => {
       if (hasToken() && gistId && !hasDrift()) {
         pushProgress(client(), gistId, PROGRESS_FILES, next, updatedAt).catch(
           (e) => {
-            log2.warn("progress push failed:", e);
+            if (!newerFormatFound(e)) log2.warn("progress push failed:", e);
           },
         );
       }
@@ -2710,8 +2841,11 @@ var register = (...args) => {
     const effToken = () => oauthTok.get() || patToken();
     const hasToken = () => effToken().length > 0;
     const client = () => new GistClient(effToken(), (u, i) => ctx.fetch(u, i));
-    const fileName = async (gistId, names) =>
-      (await readGistFile(client(), gistId, names)).name;
+    const writableFile = async (gistId, names, version) => {
+      const file = await readGistFile(client(), gistId, names);
+      assertWritable(file.content, version);
+      return file;
+    };
     const legacyGistUrl = ($getUserPreference("gistUrl") ?? "").trim();
     if (legacyGistUrl && !$storage.get(K_GIST_ID)) {
       const parsed = parseGistId(legacyGistUrl);
@@ -2767,6 +2901,9 @@ var register = (...args) => {
       pauseSync(null);
       pendingProgressDrift.set(null);
       pauseProgressSync(null);
+      $storage.remove(K_TOMBSTONES);
+      $store.remove(STORE_NEWER_FORMAT);
+      newerFormat.set(false);
     };
     async function createGistNow() {
       disarmDelete();
@@ -2920,33 +3057,53 @@ var register = (...args) => {
       if (!drift) return;
       await runBusy("resolve-drift", async () => {
         const now = Date.now();
-        let resolved;
-        if (mode === "merge")
-          resolved = mergeCatalog(drift.local, drift.remote);
-        else if (mode === "local") resolved = drift.local;
-        else resolved = drift.remote;
-        persistLocal(resolved, now);
-        pendingDrift.set(null);
-        pauseSync(null);
         const gistId = effectiveGistId();
-        if (gistId) {
-          try {
-            await client().updateGistFile(
-              gistId,
-              await fileName(gistId, CATALOG_FILES),
-              serializeCatalog(resolved, now),
-            );
-            ctx.toast.success(
-              `Drift resolved (${mode}) — ${ent(resolved.length)} on both sides`,
-            );
-            invalidateClientCaches({ catalog: true });
-          } catch (e) {
-            ctx.toast.error(
-              `Resolved locally but push failed: ${e.message}. Use Pull to retry.`,
-            );
-          }
-        } else {
+        if (!gistId) {
+          let resolved;
+          if (mode === "merge")
+            resolved = mergeCatalog(drift.local, drift.remote);
+          else if (mode === "local") resolved = drift.local;
+          else resolved = drift.remote;
+          persistLocal(resolved, now);
+          pendingDrift.set(null);
+          pauseSync(null);
           ctx.toast.success(`Drift resolved (${mode})`);
+          return;
+        }
+        try {
+          const file = await writableFile(
+            gistId,
+            CATALOG_FILES,
+            CATALOG_VERSION,
+          );
+          const remote = rowsOf(file.content);
+          let merged;
+          if (mode === "merge")
+            merged = mergeCatalog(
+              [...drift.local, ...tombstones()],
+              remote,
+              now,
+            );
+          else if (mode === "local")
+            merged = replaceCatalog(drift.local, remote, now);
+          else merged = mergeCatalog([], remote, now);
+          await client().updateGistFile(
+            gistId,
+            file.name,
+            serializeCatalog(merged, now),
+          );
+          const live = liveOf(merged);
+          $storage.set(K_TOMBSTONES, merged.filter(isTombstone));
+          persistLocal(live, now);
+          pendingDrift.set(null);
+          pauseSync(null);
+          ctx.toast.success(
+            `Drift resolved (${mode}) — ${ent(live.length)} on both sides`,
+          );
+          invalidateClientCaches({ catalog: true });
+        } catch (e) {
+          if (!newerFormatFound(e))
+            ctx.toast.error(`Resolve failed: ${e.message}`);
         }
       });
     }
@@ -2985,13 +3142,19 @@ var register = (...args) => {
           const gistId = effectiveGistId();
           if (gistId) {
             try {
+              const file = await writableFile(
+                gistId,
+                PROGRESS_FILES,
+                PROGRESS_VERSION,
+              );
               await client().updateGistFile(
                 gistId,
-                await fileName(gistId, PROGRESS_FILES),
+                file.name,
                 serializeProgress2(resolved),
               );
             } catch (e) {
-              log2.warn("push after progress drift resolve failed:", e);
+              if (!newerFormatFound(e))
+                log2.warn("push after progress drift resolve failed:", e);
             }
           }
           ctx.toast.success(
@@ -3063,11 +3226,21 @@ var register = (...args) => {
     function allocId() {
       const taken = new Set(entries.get().map((e) => e.id));
       for (const k of Object.keys(progress.get().manga)) taken.add(Number(k));
+      for (const t of tombstones()) taken.add(t.id);
       return randomLocalId(taken);
     }
-    async function push(next) {
+    async function push(next, { gone, replace = false } = {}) {
       const updatedAt = Date.now();
       if (!hasToken()) {
+        if (replace && effectiveGistId()) {
+          ctx.toast.warning("Connect GitHub to replace the gist's catalog.");
+          return;
+        }
+        if (gone && effectiveGistId())
+          $storage.set(K_TOMBSTONES, [
+            ...tombstones().filter((t) => t.id !== gone.id),
+            gone,
+          ]);
         persistLocal(next, updatedAt);
         status.set(next.length > 0 ? `Saved ${ent(next.length)} locally` : "");
         return;
@@ -3077,13 +3250,15 @@ var register = (...args) => {
         return;
       }
       await runBusy("push-catalog", async () => {
-        const json = serializeCatalog(next, updatedAt);
         try {
           let gistId = effectiveGistId();
+          const mine = [...next, ...tombstones(), ...(gone ? [gone] : [])];
+          let merged;
           if (!gistId) {
+            merged = mergeCatalog(mine, [], updatedAt);
             const info = await client().createGist(
               CATALOG_FILES[0],
-              json,
+              serializeCatalog(merged, updatedAt),
               GIST_DESCRIPTION,
             );
             $storage.set(K_GIST_ID, info.id);
@@ -3095,14 +3270,29 @@ var register = (...args) => {
               "Created Gist. Copy the raw URL into the source.",
             );
           } else {
-            const name = await fileName(gistId, CATALOG_FILES);
-            await client().updateGistFile(gistId, name, json);
+            const file = await writableFile(
+              gistId,
+              CATALOG_FILES,
+              CATALOG_VERSION,
+            );
+            const remote = rowsOf(file.content);
+            merged = replace
+              ? replaceCatalog(next, remote, updatedAt)
+              : mergeCatalog(mine, remote, updatedAt);
+            await client().updateGistFile(
+              gistId,
+              file.name,
+              serializeCatalog(merged, updatedAt),
+            );
           }
-          persistLocal(next, updatedAt);
-          status.set(`Synced ${ent(next.length)}`);
+          const live = liveOf(merged);
+          $storage.set(K_TOMBSTONES, merged.filter(isTombstone));
+          persistLocal(live, updatedAt);
+          status.set(`Synced ${ent(live.length)}`);
           invalidateClientCaches({ catalog: true });
         } catch (e) {
-          ctx.toast.error(`Sync failed: ${e.message}`);
+          if (!newerFormatFound(e))
+            ctx.toast.error(`Sync failed: ${e.message}`);
         }
       });
     }
@@ -3134,11 +3324,13 @@ var register = (...args) => {
       });
     }
     function deleteEntry(id) {
+      const now = Date.now();
       if (progress.get().manga[String(id)]) {
-        const now = Date.now();
         persistProgress(pruneOrphans(progress.get(), [id], now), now);
       }
-      push(removeEntry(entries.get(), id));
+      push(removeEntry(entries.get(), id), {
+        gone: { id, updatedAt: now, deletedAt: now },
+      });
     }
     function openForm(id) {
       editingId.set(id);
@@ -3320,9 +3512,18 @@ var register = (...args) => {
             ctx.toast.error("Catalog JSON has no valid entries.");
             return;
           }
+          const have = new Set(entries.get().map((e) => e.id));
+          const now = Date.now();
           const next =
-            mode === "merge" ? mergeCatalog(entries.get(), imported) : imported;
-          push(next);
+            mode === "merge"
+              ? mergeCatalog(
+                  entries.get(),
+                  imported.map((e) =>
+                    have.has(e.id) ? e : { ...e, updatedAt: now },
+                  ),
+                )
+              : imported;
+          push(next, { replace: mode === "replace" });
           fJsonIn.setValue("");
           ctx.toast.success(
             mode === "merge"
@@ -3611,18 +3812,27 @@ var register = (...args) => {
     function renderSync() {
       if (hasToken()) {
         const statusLine = status.get();
-        if (!statusLine) return null;
-        return tray.stack(
-          [
+        const newer = newerFormat.get() || !!$store.get(STORE_NEWER_FORMAT);
+        const items2 = [];
+        if (newer)
+          items2.push(
+            tray.alert({
+              title: "Update to sync",
+              description: NEWER_FORMAT,
+              intent: "warning",
+            }),
+          );
+        if (statusLine)
+          items2.push(
             tray.text(statusLine, {
               style: {
                 fontSize: "0.75rem",
                 opacity: "0.6",
               },
             }),
-          ],
-          { gap: 2 },
-        );
+          );
+        if (items2.length === 0) return null;
+        return tray.stack(items2, { gap: 2 });
       }
       const localCount = entries.get().length;
       const jsonOut = serializeCatalog(
@@ -4746,12 +4956,29 @@ var sharedLib = (...args) => {
     }
     return {};
   }
+  var PURGE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
+  var tombstoneOf = (item) => {
+    const e = item;
+    const id = Number(e?.id);
+    if (!e || !Number.isInteger(id) || id < 1) return;
+    if (typeof e.deletedAt !== "number" || !Number.isFinite(e.deletedAt))
+      return;
+    const updatedAt =
+      typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt)
+        ? e.updatedAt
+        : e.deletedAt;
+    return { id, updatedAt, deletedAt: e.deletedAt };
+  };
   function parseNamespace(list, log2) {
     const byId = new Map();
     for (const item of list) {
       const entry = item;
       if (!entry || typeof entry !== "object") continue;
       const id = Number(entry.id);
+      if (tombstoneOf(item)) {
+        byId.delete(id);
+        continue;
+      }
       if (!Number.isInteger(id) || id < 1) {
         log2.warn("skipping entry with invalid id");
         continue;
@@ -4793,6 +5020,7 @@ var sharedLib = (...args) => {
     }
     return { manga: [], anime: [] };
   }
+  var isTombstone = (row) => row.deletedAt != null;
   function canonicalizeKeys(value) {
     if (Array.isArray(value)) return value.map(canonicalizeKeys);
     if (value && typeof value === "object") {
@@ -4819,14 +5047,39 @@ var sharedLib = (...args) => {
     };
     return JSON.stringify(doc, null, 2);
   }
-  function mergeCatalog(local, remote) {
+  var stampOf = (row) => Math.max(row.updatedAt ?? 0, row.deletedAt ?? 0);
+  var canonical = (value) =>
+    JSON.stringify(value, (_, v) =>
+      v === null
+        ? undefined
+        : v && typeof v === "object" && !Array.isArray(v)
+          ? Object.keys(v)
+              .sort()
+              .reduce((out, k) => {
+                out[k] = v[k];
+                return out;
+              }, {})
+          : v,
+    ) ?? "";
+  function beats(a, b) {
+    if (stampOf(a) !== stampOf(b)) return stampOf(a) > stampOf(b);
+    if ((a.deletedAt != null) !== (b.deletedAt != null))
+      return b.deletedAt != null;
+    return (
+      canonical({ ...a, updatedAt: a.updatedAt ?? 0 }) >
+      canonical({ ...b, updatedAt: b.updatedAt ?? 0 })
+    );
+  }
+  function mergeCatalog(local, remote, now = Date.now()) {
     const byId = new Map();
     for (const e of remote) byId.set(e.id, e);
     for (const e of local) {
       const r = byId.get(e.id);
-      if (!r || (e.updatedAt ?? 0) >= (r.updatedAt ?? 0)) byId.set(e.id, e);
+      if (!r || beats(e, r)) byId.set(e.id, e);
     }
-    return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+    return Array.from(byId.values())
+      .filter((e) => !isTombstone(e) || e.deletedAt > now - PURGE_AFTER_MS)
+      .sort((a, b) => a.id - b.id);
   }
   function catalogsEqual(a, b) {
     if (a.length !== b.length) return false;
@@ -4837,7 +5090,10 @@ var sharedLib = (...args) => {
     return norm(a) === norm(b);
   }
   function remoteCoversLocal(local, remote) {
-    return catalogsEqual(mergeCatalog(local, remote), remote);
+    return catalogsEqual(
+      mergeCatalog(local, remote, Number.NEGATIVE_INFINITY),
+      remote,
+    );
   }
   function diffCatalog(local, remote) {
     const localIds = new Set(local.map((e) => e.id));
@@ -5075,6 +5331,21 @@ var sharedLib = (...args) => {
   async function readGistFile(client, gistId, names) {
     return pickFile(await client.getGistFiles(gistId, [...names]), names);
   }
+  var PROGRESS_VERSION = 1;
+  var NEWER_FORMAT =
+    "The local catalog was written by a newer app. Update to sync it.";
+  function fileVersion(text) {
+    try {
+      const data = JSON.parse(text);
+      return typeof data?.version === "number" ? data.version : 0;
+    } catch {
+      return 0;
+    }
+  }
+  function assertWritable(text, known) {
+    if (fileVersion(text) <= known) return;
+    throw Object.assign(new Error(NEWER_FORMAT), { newerFormat: true });
+  }
   var log = createLogger();
   function applyRemote(merged, local, deps) {
     let applied = 0;
@@ -5165,10 +5436,11 @@ var sharedLib = (...args) => {
   }
   async function readRemote(client, gistId, files) {
     const { name, content } = await readGistFile(client, gistId, files);
-    return { name, remote: parseProgress(content, log) };
+    return { name, remote: parseProgress(content, log), content };
   }
   async function pushProgress(client, gistId, files, local, now) {
-    const { name, remote } = await readRemote(client, gistId, files);
+    const { name, remote, content } = await readRemote(client, gistId, files);
+    assertWritable(content, PROGRESS_VERSION);
     const merged = mergeProgress(local, remote, now);
     await client.updateGistFile(gistId, name, serializeProgress(merged));
     return merged;
@@ -5199,8 +5471,9 @@ var sharedLib = (...args) => {
     }
     let remote;
     let name;
+    let content;
     try {
-      ({ name, remote } = await readRemote(client, gistId, files));
+      ({ name, remote, content } = await readRemote(client, gistId, files));
     } catch (e) {
       if (local.manga[key]) {
         local.manga[key] = merge(local.manga[key]);
@@ -5220,6 +5493,7 @@ var sharedLib = (...args) => {
       local.updatedAt = now;
       persistLocal(local, now);
       if (newer !== l) applyToSeanime(local.manga[key]);
+      assertWritable(content, PROGRESS_VERSION);
       const merged2 = mergeProgress(local, remote, now);
       await client.updateGistFile(gistId, name, serializeProgress(merged2));
       return "push";
@@ -5235,6 +5509,7 @@ var sharedLib = (...args) => {
     local.manga[key] = merge(undefined);
     local.updatedAt = now;
     persistLocal(local, now);
+    assertWritable(content, PROGRESS_VERSION);
     const merged = mergeProgress(local, remote, now);
     await client.updateGistFile(gistId, name, serializeProgress(merged));
     return "push-new";

@@ -7,6 +7,7 @@ import {
   K_SYNC_PAUSED,
   SHARED_LIB_NAME,
   SILENT_SYNC_COOLDOWN_MS,
+  STORE_NEWER_FORMAT,
   STORE_SILENT_SYNC_AT,
 } from "../utils/constants";
 import { wrapUpdateEntryWithSkip } from "../utils/progress-capture";
@@ -103,6 +104,8 @@ export const onGetMangaCollection = (event: $app.GetMangaCollectionEvent) => {
       });
       $storage.set(K_PROGRESS, result.merged);
       $storage.set(K_PROGRESS_UPDATED_AT, now);
+      // The tray shows it; a hook can't toast.
+      if (result.newerFormat) $store.set(STORE_NEWER_FORMAT, true);
       if (result.applied > 0) {
         try {
           $anilist.refreshMangaCollection();

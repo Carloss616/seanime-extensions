@@ -5,6 +5,15 @@ All notable changes to this extension are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-18
+
+### Added
+- Deleting a manga now syncs: the catalog gist keeps a removal mark for 90 days, so other devices and apps sharing it drop the entry too instead of bringing it back. Resolving a catalog drift with "Local wins" removes the gist's extra entries the same way.
+- When the gist's catalog or progress file was written in a newer app's format, the plugin still reads it but no longer writes over it, and warns once per session to update.
+
+### Changed
+- Two devices that change the same entry at the same moment now settle on the same result everywhere, instead of each keeping its own.
+
 ## [2.5.4] - 2026-12-16
 
 ### Fixed

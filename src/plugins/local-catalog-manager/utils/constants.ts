@@ -26,10 +26,15 @@ export const K_PROGRESS_DRIFT_REMOTE = "progressDriftRemote";
 export const K_EXT_ID = "extId";
 // Preferred over the githubToken PAT.
 export const K_OAUTH_TOKEN = "oauthToken";
+// This device's deletions not yet written, as tombstones.
+export const K_TOMBSTONES = "tombstones";
 
 // $store is in-memory, so these need no migration.
 export const STORE_SILENT_SYNC_AT = "silentSyncAt";
 export const STORE_DRIFT_NOTIFIED = "driftNotified";
+// A gist file is a newer app's format; warned once a session.
+export const STORE_NEWER_FORMAT = "newerFormat";
+export const STORE_NEWER_WARNED = "newerWarned";
 export const SILENT_SYNC_COOLDOWN_MS = 10_000;
 
 export function progressSkipKey(mediaId: number): string {

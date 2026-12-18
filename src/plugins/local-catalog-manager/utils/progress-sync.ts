@@ -9,6 +9,10 @@ import {
   parseProgress,
   serializeProgress,
 } from "../../../_utils/local-catalog/progress";
+import {
+  assertWritable,
+  PROGRESS_VERSION,
+} from "../../../_utils/local-catalog/version";
 import { createLogger } from "../../../_utils/logger";
 
 const log = createLogger();
@@ -158,9 +162,9 @@ async function readRemote(
   client: GistClient,
   gistId: string,
   files: readonly string[],
-): Promise<{ name: string; remote: LocalProgress }> {
+): Promise<{ name: string; remote: LocalProgress; content: string }> {
   const { name, content } = await readGistFile(client, gistId, files);
-  return { name, remote: parseProgress(content, log) };
+  return { name, remote: parseProgress(content, log), content };
 }
 
 export async function pushProgress(
@@ -170,7 +174,8 @@ export async function pushProgress(
   local: LocalProgress,
   now: number,
 ): Promise<LocalProgress> {
-  const { name, remote } = await readRemote(client, gistId, files);
+  const { name, remote, content } = await readRemote(client, gistId, files);
+  assertWritable(content, PROGRESS_VERSION);
   const merged = mergeProgress(local, remote, now);
   await client.updateGistFile(gistId, name, serializeProgress(merged));
   return merged;
@@ -240,8 +245,9 @@ export async function handlePostUpdate(
 
   let remote: LocalProgress;
   let name: string;
+  let content: string;
   try {
-    ({ name, remote } = await readRemote(client, gistId, files));
+    ({ name, remote, content } = await readRemote(client, gistId, files));
   } catch (e) {
     // Without a cached entry the gist may hold another device's: keep nothing
     // local, so the next sync restores it instead of overwriting it.
@@ -267,6 +273,7 @@ export async function handlePostUpdate(
     persistLocal(local, now);
     // The gist's fields seanime lacks (another device's status) go in too.
     if (newer !== l) applyToSeanime(local.manga[key]);
+    assertWritable(content, PROGRESS_VERSION);
     const merged = mergeProgress(local, remote, now);
     await client.updateGistFile(gistId, name, serializeProgress(merged));
     return "push";
@@ -284,6 +291,7 @@ export async function handlePostUpdate(
   local.manga[key] = merge(undefined);
   local.updatedAt = now;
   persistLocal(local, now);
+  assertWritable(content, PROGRESS_VERSION);
   const merged = mergeProgress(local, remote, now);
   await client.updateGistFile(gistId, name, serializeProgress(merged));
   return "push-new";

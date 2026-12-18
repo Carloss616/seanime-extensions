@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { GistClient } from "../../../_utils/gist/client.ts";
 import { PROGRESS_FILES } from "../../../_utils/local-catalog/files.ts";
+import { isNewerFormat } from "../../../_utils/local-catalog/version";
 import {
   applyRemote,
   buildMediaIdLookup,
@@ -433,6 +434,32 @@ describe("progress file names", () => {
       10,
     );
     expect(none.updateCalls.map((c) => c.filename)).toEqual([NEW]);
+  });
+});
+
+describe("pushProgress format version", () => {
+  const remote = (version: number) =>
+    makeFakeClient({
+      "progress.json": JSON.stringify({ version, updatedAt: 1, manga: {} }),
+    });
+
+  test("never writes over a newer app's format, and says so", async () => {
+    const fake = remote(2);
+    const error = await pushProgress(
+      fake as unknown as GistClient,
+      "GID",
+      FILES,
+      doc({}),
+      1,
+    ).catch((e: unknown) => e);
+    expect(isNewerFormat(error)).toBe(true);
+    expect(fake.updateCalls).toHaveLength(0);
+  });
+
+  test("writes over the version it knows", async () => {
+    const fake = remote(1);
+    await pushProgress(fake as unknown as GistClient, "GID", FILES, doc({}), 1);
+    expect(fake.updateCalls).toHaveLength(1);
   });
 });
 

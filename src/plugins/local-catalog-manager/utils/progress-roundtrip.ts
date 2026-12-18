@@ -13,6 +13,10 @@ import {
   progressMangaEquals,
   serializeProgress,
 } from "../../../_utils/local-catalog/progress";
+import {
+  fileVersion,
+  PROGRESS_VERSION,
+} from "../../../_utils/local-catalog/version";
 import type { createLogger } from "../../../_utils/logger";
 import { type ApplyDeps, applyRemote, isLocalKey } from "./progress-sync";
 
@@ -22,6 +26,8 @@ export interface ProgressRoundTripResult {
   applied: number;
   skipped: number;
   pushed: boolean;
+  /** The gist's file is a newer app's format: read, not written. */
+  newerFormat: boolean;
 }
 
 export async function syncProgressRoundTrip(deps: {
@@ -84,7 +90,10 @@ export async function syncProgressRoundTrip(deps: {
             inCollection: deps.inCollection,
           });
         })();
-  const pushed = !progressMangaEquals(merged.manga, remote.manga);
+  // A newer app's format is still read and applied, never written over.
+  const newerFormat = fileVersion(content) > PROGRESS_VERSION;
+  const pushed =
+    !newerFormat && !progressMangaEquals(merged.manga, remote.manga);
   if (pushed) {
     await deps.client.updateGistFile(
       deps.gistId,
@@ -98,6 +107,7 @@ export async function syncProgressRoundTrip(deps: {
     applied: res.applied,
     skipped: res.skipped,
     pushed,
+    newerFormat,
   };
 }
 

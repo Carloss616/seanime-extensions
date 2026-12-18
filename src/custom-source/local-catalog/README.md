@@ -5,7 +5,7 @@
 # 📚 Local Catalog
 
 ![Type](https://shieldcn.dev/badge/type-custom--source-8b5cf6.svg?variant=secondary)
-![Version](https://shieldcn.dev/badge/version-2.1.0-22c55e.svg?variant=secondary)
+![Version](https://shieldcn.dev/badge/version-2.1.1-22c55e.svg?variant=secondary)
 ![TypeScript](https://shieldcn.dev/badge/TypeScript.svg?logo=typescript&color=3178C6&variant=secondary)
 
 **A seanime custom-source that serves a manga catalog you curate yourself.**

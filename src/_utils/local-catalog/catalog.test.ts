@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type CatalogTombstone,
   catalogsEqual,
   coerceTitle,
   diffCatalog,
   mergeCatalog,
+  PURGE_AFTER_MS,
   parseCatalog,
+  parseTombstones,
   remoteCoversLocal,
+  replaceCatalog,
   resolveUserPreferred,
   serializeCatalog,
 } from "./catalog.ts";
@@ -251,12 +255,11 @@ describe("mergeCatalog (per-entry last-write-wins)", () => {
     );
     expect(out[0].title?.userPreferred).toBe("local-new");
   });
-  test("missing updatedAt treated as 0; tie → local", () => {
-    const out = mergeCatalog(
-      [{ id: 1, title: { userPreferred: "local" } }],
-      [{ id: 1, title: { userPreferred: "remote" } }],
-    );
-    expect(out[0].title?.userPreferred).toBe("local");
+  test("missing updatedAt treated as 0; a tie goes the same from either side", () => {
+    const a = { id: 1, title: { userPreferred: "local" } };
+    const b = { id: 1, title: { userPreferred: "remote" } };
+    expect(mergeCatalog([a], [b])[0].title?.userPreferred).toBe("remote");
+    expect(mergeCatalog([b], [a])[0].title?.userPreferred).toBe("remote");
   });
   test("both empty → empty", () => {
     expect(mergeCatalog([], [])).toEqual([]);
@@ -328,5 +331,71 @@ describe("catalogsEqual", () => {
     expect(catalogsEqual(a, [{ id: 1, title: { userPreferred: "Z" } }])).toBe(
       false,
     );
+  });
+});
+
+describe("tombstones", () => {
+  const NOW = 10 ** 12;
+  const row = (id: number, updatedAt: number): MangaCatalogEntry => ({
+    id,
+    title: { userPreferred: `Example ${id}` },
+    updatedAt,
+  });
+  const gone = (id: number, at: number): CatalogTombstone => ({
+    id,
+    updatedAt: at,
+    deletedAt: at,
+  });
+  type Row = MangaCatalogEntry | CatalogTombstone;
+
+  test("lists and searches skip them; a later one hides an earlier row", () => {
+    const raw = { manga: [row(1, 1), row(2, 1), gone(2, 5), gone(3, 5)] };
+    expect(parseCatalog(raw, log).manga.map((e) => e.id)).toEqual([1]);
+    expect(parseTombstones(raw).map((e) => e.id)).toEqual([2, 3]);
+    expect(parseTombstones({ manga: [gone(4, 5), row(4, 6)] })).toEqual([]);
+  });
+
+  test("merge like synced records: newer wins, a tie keeps the entry", () => {
+    const merge = (l: Row[], r: Row[]) => mergeCatalog<Row>(l, r, 10);
+    expect(merge([row(1, 5)], [gone(1, 6)])).toEqual([gone(1, 6)]);
+    expect(merge([gone(1, 6)], [row(1, 7)])).toEqual([row(1, 7)]);
+    expect(merge([gone(1, 6)], [row(1, 6)])).toEqual([row(1, 6)]);
+    expect(merge([row(1, 6)], [gone(1, 6)])).toEqual([row(1, 6)]);
+  });
+
+  test("drops one older than 90 days", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const kept = gone(1, NOW - 89 * day);
+    const old = gone(2, NOW - 91 * day);
+    expect(mergeCatalog<Row>([kept], [old], NOW)).toEqual([kept]);
+    expect(PURGE_AFTER_MS).toBe(90 * day);
+  });
+
+  test("write as id, deletedAt, updatedAt", () => {
+    const text = serializeCatalog([row(1, 1), gone(2, 5)], 9);
+    expect(JSON.parse(text).manga[1]).toEqual({
+      id: 2,
+      deletedAt: 5,
+      updatedAt: 5,
+    });
+    expect(parseTombstones(text)).toEqual([gone(2, 5)]);
+  });
+
+  test("a replace wins over every app, removing what it lacks", () => {
+    const out = replaceCatalog(
+      [row(1, 1)],
+      [row(1, 9), row(2, 9), gone(3, 4)],
+      20,
+    );
+    expect(out).toEqual([{ ...row(1, 20) }, gone(2, 20), gone(3, 4)]);
+  });
+
+  test("a tie ignores nulls, which the file never holds", () => {
+    const a = { id: 1, title: { userPreferred: "Z" }, status: null };
+    const b = { id: 1, title: { userPreferred: "Y" } };
+    const merged = (l: object, r: object) =>
+      mergeCatalog([l as MangaCatalogEntry], [r as MangaCatalogEntry], 1)[0];
+    expect(merged(a, b).title?.userPreferred).toBe("Z");
+    expect(merged(b, a).title?.userPreferred).toBe("Z");
   });
 });

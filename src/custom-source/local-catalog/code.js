@@ -22,12 +22,28 @@ function coerceTitle(title) {
   }
   return {};
 }
+var PURGE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
+var tombstoneOf = (item) => {
+  const e = item;
+  const id = Number(e?.id);
+  if (!e || !Number.isInteger(id) || id < 1) return;
+  if (typeof e.deletedAt !== "number" || !Number.isFinite(e.deletedAt)) return;
+  const updatedAt =
+    typeof e.updatedAt === "number" && Number.isFinite(e.updatedAt)
+      ? e.updatedAt
+      : e.deletedAt;
+  return { id, updatedAt, deletedAt: e.deletedAt };
+};
 function parseNamespace(list, log) {
   const byId = new Map();
   for (const item of list) {
     const entry = item;
     if (!entry || typeof entry !== "object") continue;
     const id = Number(entry.id);
+    if (tombstoneOf(item)) {
+      byId.delete(id);
+      continue;
+    }
     if (!Number.isInteger(id) || id < 1) {
       log.warn("skipping entry with invalid id");
       continue;

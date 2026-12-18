@@ -1,4 +1,5 @@
 import { PROGRESS_FILES } from "../../../_utils/local-catalog/files";
+import { isNewerFormat } from "../../../_utils/local-catalog/version";
 import {
   K_GIST_ID,
   K_PROGRESS,
@@ -7,6 +8,7 @@ import {
   progressPayloadKey,
   SHARED_LIB_NAME,
   STORE_DRIFT_NOTIFIED,
+  STORE_NEWER_FORMAT,
 } from "../utils/constants";
 import { wrapUpdateEntryWithSkip } from "../utils/progress-capture";
 import { syncToken } from "../utils/token";
@@ -80,6 +82,8 @@ export const onPostUpdateEntry = (event: $app.PostUpdateEntryEvent) => {
         $storage.set(K_PROGRESS_UPDATED_AT, updatedAt);
       },
     }).catch((e: unknown) => {
+      // The tray shows it; a hook can't toast.
+      if (isNewerFormat(e)) $store.set(STORE_NEWER_FORMAT, true);
       log.warn("post-update-entry sync failed:", e);
     });
   } catch (e) {

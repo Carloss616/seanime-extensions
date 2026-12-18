@@ -12,10 +12,23 @@ import { statusToPill } from "../../../_utils/anilist-status";
 import { GITHUB_CLIENT_ID } from "../../../_utils/gist/constants";
 import { DeviceFlowClient } from "../../../_utils/gist/device-flow";
 import {
+  type CatalogTombstone,
+  isTombstone,
+  parseTombstones,
+  replaceCatalog,
+} from "../../../_utils/local-catalog/catalog";
+import {
   CATALOG_FILES,
   PROGRESS_FILES,
   readGistFile,
 } from "../../../_utils/local-catalog/files";
+import {
+  assertWritable,
+  CATALOG_VERSION,
+  isNewerFormat,
+  NEWER_FORMAT,
+  PROGRESS_VERSION,
+} from "../../../_utils/local-catalog/version";
 import {
   type ClientCacheScope,
   clientCacheQueryKeys,
@@ -34,11 +47,14 @@ import {
   K_PROGRESS_UPDATED_AT,
   K_RAW_URL,
   K_SYNC_PAUSED,
+  K_TOMBSTONES,
   K_UPDATED_AT,
   SHARED_LIB_NAME,
   SILENT_SYNC_COOLDOWN_MS,
   SOURCE_PREFIX,
   STORE_DRIFT_NOTIFIED,
+  STORE_NEWER_FORMAT,
+  STORE_NEWER_WARNED,
 } from "../utils/constants";
 import {
   discoverExtId as discoverExtIdImpl,
@@ -126,6 +142,31 @@ export const register = (ctx: $ui.Context) => {
     $storage.get<number>(K_PROGRESS_UPDATED_AT) ?? 0,
   );
   const progressStatus = ctx.state<string>("");
+  // Hooks set the $store flag too, from their own runtimes.
+  const newerFormat = ctx.state<boolean>(
+    !!$store.get<boolean>(STORE_NEWER_FORMAT),
+  );
+  function noteNewerFormat() {
+    $store.set(STORE_NEWER_FORMAT, true);
+    newerFormat.set(true);
+    // Once a session: every sync after the first finds the same file.
+    if ($store.get<boolean>(STORE_NEWER_WARNED)) return;
+    $store.set(STORE_NEWER_WARNED, true);
+    ctx.toast.warning(NEWER_FORMAT);
+  }
+  const newerFormatFound = (e: unknown) => {
+    if (isNewerFormat(e)) noteNewerFormat();
+    return isNewerFormat(e);
+  };
+  type Row = MangaCatalogEntry | CatalogTombstone;
+  const tombstones = () => $storage.get<CatalogTombstone[]>(K_TOMBSTONES) ?? [];
+  const liveOf = (rows: Row[]) =>
+    rows.filter((e): e is MangaCatalogEntry => !isTombstone(e));
+  // The gist's catalog as written: its rows and tombstones.
+  const rowsOf = (content: string): Row[] => [
+    ...parseCatalog(content, log).manga,
+    ...parseTombstones(content),
+  ];
 
   const localEntryCount = () => Object.keys(progress.get().manga).length;
   const orphanCount = () => {
@@ -162,7 +203,9 @@ export const register = (ctx: $ui.Context) => {
         );
       } catch (e) {
         log.warn("push progress failed:", e);
-        progressStatus.set(`Push failed: ${String(e)}`);
+        progressStatus.set(
+          newerFormatFound(e) ? NEWER_FORMAT : `Push failed: ${String(e)}`,
+        );
       }
     });
   }
@@ -232,8 +275,10 @@ export const register = (ctx: $ui.Context) => {
         const remote = parseCatalog(file.content, log).manga;
         const local = entries.get();
         // A stale local copy merged in would bring back what the remote
-        // removed, so anything local adds goes to the drift banner instead.
-        if (!remoteCoversLocal(local, remote)) {
+        // removed, so anything local adds goes to the drift banner instead;
+        // the remote's tombstones settle the entries other apps removed.
+        const gone = parseTombstones(file.content);
+        if (!remoteCoversLocal<Row>(local, [...remote, ...gone])) {
           pendingDrift.set({ local, remote });
           pauseSync(remote);
           ctx.toast.warning(
@@ -299,6 +344,7 @@ export const register = (ctx: $ui.Context) => {
       inCollection: (id: number) => lookup.has(id),
       updateEntry: applyEntryViaSeanime,
     });
+    if (result.newerFormat) noteNewerFormat();
     progress.set(result.merged);
     progressUpdated.set(now);
     $storage.set(K_PROGRESS, result.merged);
@@ -393,7 +439,7 @@ export const register = (ctx: $ui.Context) => {
     if (hasToken() && gistId && !hasDrift()) {
       pushProgress(client(), gistId, PROGRESS_FILES, next, updatedAt).catch(
         (e: unknown) => {
-          log.warn("progress push failed:", e);
+          if (!newerFormatFound(e)) log.warn("progress push failed:", e);
         },
       );
     }
@@ -725,8 +771,16 @@ export const register = (ctx: $ui.Context) => {
   const client = () => new GistClient(effToken(), (u, i) => ctx.fetch(u, i));
   // A write with no read before it asks which name the gist uses: a PATCH to
   // the other one would add a second file.
-  const fileName = async (gistId: string, names: readonly string[]) =>
-    (await readGistFile(client(), gistId, names)).name;
+  // Also refuses a file a newer app's format wrote.
+  const writableFile = async (
+    gistId: string,
+    names: readonly string[],
+    version: number,
+  ) => {
+    const file = await readGistFile(client(), gistId, names);
+    assertWritable(file.content, version);
+    return file;
+  };
 
   // One-shot migration: the legacy gistUrl config field left the manifest.
   const legacyGistUrl = ($getUserPreference("gistUrl") ?? "").trim();
@@ -794,6 +848,10 @@ export const register = (ctx: $ui.Context) => {
     pauseSync(null);
     pendingProgressDrift.set(null);
     pauseProgressSync(null);
+    // Both belonged to the forgotten gist.
+    $storage.remove(K_TOMBSTONES);
+    $store.remove(STORE_NEWER_FORMAT);
+    newerFormat.set(false);
   };
 
   async function createGistNow() {
@@ -971,33 +1029,53 @@ export const register = (ctx: $ui.Context) => {
     if (!drift) return;
     await runBusy("resolve-drift", async () => {
       const now = Date.now();
-      let resolved: MangaCatalogEntry[];
-      if (mode === "merge") resolved = mergeCatalog(drift.local, drift.remote);
-      else if (mode === "local") resolved = drift.local;
-      else resolved = drift.remote;
-      persistLocal(resolved, now);
-      pendingDrift.set(null);
-      pauseSync(null);
       const gistId = effectiveGistId();
-      if (gistId) {
-        try {
-          await client().updateGistFile(
-            gistId,
-            await fileName(gistId, CATALOG_FILES),
-            serializeCatalog(resolved, now),
-          );
-          ctx.toast.success(
-            `Drift resolved (${mode}) — ${ent(resolved.length)} on both sides`,
-          );
-          // Skip the source's cacheMinutes TTL so the resolved catalog shows now.
-          invalidateClientCaches({ catalog: true });
-        } catch (e) {
-          ctx.toast.error(
-            `Resolved locally but push failed: ${(e as Error).message}. Use Pull to retry.`,
-          );
-        }
-      } else {
+      if (!gistId) {
+        let resolved: MangaCatalogEntry[];
+        if (mode === "merge")
+          resolved = mergeCatalog(drift.local, drift.remote);
+        else if (mode === "local") resolved = drift.local;
+        else resolved = drift.remote;
+        persistLocal(resolved, now);
+        pendingDrift.set(null);
+        pauseSync(null);
         ctx.toast.success(`Drift resolved (${mode})`);
+        return;
+      }
+      try {
+        // The gist as it is now, tombstones included: the drift's snapshot
+        // may be days old.
+        const file = await writableFile(gistId, CATALOG_FILES, CATALOG_VERSION);
+        const remote = rowsOf(file.content);
+        let merged: Row[];
+        if (mode === "merge")
+          merged = mergeCatalog<Row>(
+            [...drift.local, ...tombstones()],
+            remote,
+            now,
+          );
+        else if (mode === "local")
+          merged = replaceCatalog(drift.local, remote, now);
+        else merged = mergeCatalog<Row>([], remote, now);
+        await client().updateGistFile(
+          gistId,
+          file.name,
+          serializeCatalog(merged, now),
+        );
+        const live = liveOf(merged);
+        $storage.set(K_TOMBSTONES, merged.filter(isTombstone));
+        persistLocal(live, now);
+        pendingDrift.set(null);
+        pauseSync(null);
+        ctx.toast.success(
+          `Drift resolved (${mode}) — ${ent(live.length)} on both sides`,
+        );
+        // Skip the source's cacheMinutes TTL so the resolved catalog shows now.
+        invalidateClientCaches({ catalog: true });
+      } catch (e) {
+        // The drift stays: nothing was resolved on either side.
+        if (!newerFormatFound(e))
+          ctx.toast.error(`Resolve failed: ${(e as Error).message}`);
       }
     });
   }
@@ -1038,13 +1116,19 @@ export const register = (ctx: $ui.Context) => {
         const gistId = effectiveGistId();
         if (gistId) {
           try {
+            const file = await writableFile(
+              gistId,
+              PROGRESS_FILES,
+              PROGRESS_VERSION,
+            );
             await client().updateGistFile(
               gistId,
-              await fileName(gistId, PROGRESS_FILES),
+              file.name,
               serializeProgress(resolved),
             );
           } catch (e) {
-            log.warn("push after progress drift resolve failed:", e);
+            if (!newerFormatFound(e))
+              log.warn("push after progress drift resolve failed:", e);
           }
         }
         ctx.toast.success(
@@ -1129,12 +1213,32 @@ export const register = (ctx: $ui.Context) => {
   function allocId(): number {
     const taken = new Set(entries.get().map((e) => e.id));
     for (const k of Object.keys(progress.get().manga)) taken.add(Number(k));
+    for (const t of tombstones()) taken.add(t.id);
     return randomLocalId(taken);
   }
 
-  async function push(next: MangaCatalogEntry[]) {
+  // `gone` is a deletion, kept only once written; `replace` makes `next` the
+  // whole catalog on every app.
+  async function push(
+    next: MangaCatalogEntry[],
+    {
+      gone,
+      replace = false,
+    }: { gone?: CatalogTombstone; replace?: boolean } = {},
+  ) {
     const updatedAt = Date.now();
     if (!hasToken()) {
+      // A replace can't name what it drops until it reads the gist.
+      if (replace && effectiveGistId()) {
+        ctx.toast.warning("Connect GitHub to replace the gist's catalog.");
+        return;
+      }
+      // Kept for the gist a reconnect writes to; nothing was written yet.
+      if (gone && effectiveGistId())
+        $storage.set(K_TOMBSTONES, [
+          ...tombstones().filter((t) => t.id !== gone.id),
+          gone,
+        ]);
       // The user pastes the JSON into the source's Inline catalog field by hand.
       persistLocal(next, updatedAt);
       status.set(next.length > 0 ? `Saved ${ent(next.length)} locally` : "");
@@ -1145,13 +1249,15 @@ export const register = (ctx: $ui.Context) => {
       return;
     }
     await runBusy("push-catalog", async () => {
-      const json = serializeCatalog(next, updatedAt);
       try {
         let gistId = effectiveGistId();
+        const mine: Row[] = [...next, ...tombstones(), ...(gone ? [gone] : [])];
+        let merged: Row[];
         if (!gistId) {
+          merged = mergeCatalog<Row>(mine, [], updatedAt);
           const info = await client().createGist(
             CATALOG_FILES[0],
-            json,
+            serializeCatalog(merged, updatedAt),
             GIST_DESCRIPTION,
           );
           $storage.set(K_GIST_ID, info.id);
@@ -1161,15 +1267,31 @@ export const register = (ctx: $ui.Context) => {
           gistId = info.id;
           ctx.toast.success("Created Gist. Copy the raw URL into the source.");
         } else {
-          const name = await fileName(gistId, CATALOG_FILES);
-          await client().updateGistFile(gistId, name, json);
+          // Merged, never overwritten: other apps write this file too.
+          const file = await writableFile(
+            gistId,
+            CATALOG_FILES,
+            CATALOG_VERSION,
+          );
+          const remote = rowsOf(file.content);
+          merged = replace
+            ? replaceCatalog(next, remote, updatedAt)
+            : mergeCatalog<Row>(mine, remote, updatedAt);
+          await client().updateGistFile(
+            gistId,
+            file.name,
+            serializeCatalog(merged, updatedAt),
+          );
         }
-        persistLocal(next, updatedAt);
-        status.set(`Synced ${ent(next.length)}`);
+        const live = liveOf(merged);
+        $storage.set(K_TOMBSTONES, merged.filter(isTombstone));
+        persistLocal(live, updatedAt);
+        status.set(`Synced ${ent(live.length)}`);
         // Skip the source's cacheMinutes TTL so the next search sees the push.
         invalidateClientCaches({ catalog: true });
       } catch (e) {
-        ctx.toast.error(`Sync failed: ${(e as Error).message}`);
+        if (!newerFormatFound(e))
+          ctx.toast.error(`Sync failed: ${(e as Error).message}`);
       }
     });
   }
@@ -1199,11 +1321,14 @@ export const register = (ctx: $ui.Context) => {
   // Always prunes the entry's progress too: ids are never reissued, but a pull
   // or import could reintroduce this id and stale progress would bind to it.
   function deleteEntry(id: number) {
+    const now = Date.now();
     if (progress.get().manga[String(id)]) {
-      const now = Date.now();
       persistProgress(pruneOrphans(progress.get(), [id], now), now);
     }
-    void push(removeEntry(entries.get(), id));
+    // A tombstone, so every app drops its copy.
+    void push(removeEntry(entries.get(), id), {
+      gone: { id, updatedAt: now, deletedAt: now },
+    });
   }
 
   function openForm(id: number) {
@@ -1395,9 +1520,20 @@ export const register = (ctx: $ui.Context) => {
           ctx.toast.error("Catalog JSON has no valid entries.");
           return;
         }
+        // An id that isn't here comes back stamped now: an older removal of
+        // it would drop it again.
+        const have = new Set(entries.get().map((e) => e.id));
+        const now = Date.now();
         const next =
-          mode === "merge" ? mergeCatalog(entries.get(), imported) : imported;
-        void push(next);
+          mode === "merge"
+            ? mergeCatalog(
+                entries.get(),
+                imported.map((e) =>
+                  have.has(e.id) ? e : { ...e, updatedAt: now },
+                ),
+              )
+            : imported;
+        void push(next, { replace: mode === "replace" });
         fJsonIn.setValue("");
         ctx.toast.success(
           mode === "merge"
@@ -1695,18 +1831,28 @@ export const register = (ctx: $ui.Context) => {
     if (hasToken()) {
       // Op results only; the header + Linked pill already show the steady state.
       const statusLine = status.get();
-      if (!statusLine) return null;
-      return tray.stack(
-        [
+      const newer =
+        newerFormat.get() || !!$store.get<boolean>(STORE_NEWER_FORMAT);
+      const items: unknown[] = [];
+      if (newer)
+        items.push(
+          tray.alert({
+            title: "Update to sync",
+            description: NEWER_FORMAT,
+            intent: "warning",
+          }),
+        );
+      if (statusLine)
+        items.push(
           tray.text(statusLine, {
             style: {
               fontSize: "0.75rem",
               opacity: "0.6",
             },
           }),
-        ],
-        { gap: 2 },
-      );
+        );
+      if (items.length === 0) return null;
+      return tray.stack(items, { gap: 2 });
     }
     const localCount = entries.get().length;
     const jsonOut = serializeCatalog(
